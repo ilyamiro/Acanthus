@@ -1647,6 +1647,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "probe-composite"
+version = "0.1.0"
+dependencies = [
+ "acanthus-anim",
+ "acanthus-app",
+ "acanthus-core",
+ "acanthus-image",
+ "acanthus-markup",
+ "acanthus-runtime",
+ "acanthus-scene",
+ "acanthus-widgets",
+]
+
+[[package]]
 name = "probe-desktop-widget"
 version = "0.1.0"
 dependencies = [
@@ -1735,6 +1749,20 @@ dependencies = [
  "acanthus-services",
  "acanthus-wayland",
  "acanthus-widgets",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "probe-visualiser"
+version = "0.1.0"
+dependencies = [
+ "acanthus-anim",
+ "acanthus-app",
+ "acanthus-core",
+ "acanthus-image",
+ "acanthus-scene",
+ "acanthus-wayland",
  "tracing",
  "tracing-subscriber",
 ]

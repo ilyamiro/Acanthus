@@ -2,9 +2,13 @@ use std::cell::RefCell;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use acanthus_app::{Actions, FrameSample, FrameSummary, PerfReport, SystemSnapshot, install_crash_handler};
+use acanthus_app::{
+    Actions, BuildId, CrashJournal, DisabledPlugins, FrameSample, FrameSummary, PerfReport, PluginLoader,
+    PluginManifest, PluginRegistrar, StartupDecision, SystemSnapshot, discover_plugins, evaluate_startup_policy,
+    install_crash_handler, resolve_load_order,
+};
 use acanthus_core::Color;
 use acanthus_io::{IpcClient, IpcRegistry, IpcServer};
 use acanthus_markup::{Functions, Hot, Value, bind_actions, bind_i18n};
@@ -135,6 +139,7 @@ pub(crate) struct RunArgs {
     pub reduced_motion: bool,
     pub daemon: bool,
     pub supervise: bool,
+    pub safe_mode: bool,
 }
 
 pub(crate) fn parse_size(value: &str) -> Result<(u32, u32), String> {
@@ -145,8 +150,15 @@ pub(crate) fn parse_size(value: &str) -> Result<(u32, u32), String> {
 }
 
 pub(crate) fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
-    let mut parsed =
-        RunArgs { spec: None, name: None, size: (640, 480), reduced_motion: false, daemon: false, supervise: false };
+    let mut parsed = RunArgs {
+        spec: None,
+        name: None,
+        size: (640, 480),
+        reduced_motion: false,
+        daemon: false,
+        supervise: false,
+        safe_mode: false,
+    };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut next = |what: &str| it.next().cloned().ok_or_else(|| format!("{a} needs {what}"));
@@ -155,6 +167,7 @@ pub(crate) fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
             "-n" => parsed.name = Some(next("a name")?),
             "-d" => parsed.daemon = true,
             "--supervise" => parsed.supervise = true,
+            "--safe-mode" => parsed.safe_mode = true,
             "--size" => parsed.size = parse_size(&next("WxH")?)?,
             "--reduced-motion" => parsed.reduced_motion = true,
             _ if a.starts_with('-') => return Err(format!("unknown flag {a}")),
@@ -163,6 +176,87 @@ pub(crate) fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
         }
     }
     Ok(parsed)
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct HostPluginStartup {
+    pub safe_mode: bool,
+    pub auto_disabled: Vec<String>,
+    pub ordered: Vec<String>,
+    pub loaded: Vec<String>,
+    pub errors: Vec<(String, String)>,
+}
+
+pub(crate) fn load_host_plugins(
+    config_home: &Path,
+    state_home: &Path,
+    force_safe_mode: bool,
+    builtins: &[String],
+    now_secs: u64,
+) -> HostPluginStartup {
+    let journal = CrashJournal::load(state_home.join("acanthus").join("crashes.json"));
+    let mut disabled = DisabledPlugins::load(state_home.join("acanthus").join("disabled-plugins.json"));
+    let decision = evaluate_startup_policy(&journal, &mut disabled, now_secs);
+    let mut startup = HostPluginStartup::default();
+    match decision {
+        StartupDecision::SafeMode { recent_crashes } => {
+            startup.safe_mode = true;
+            startup
+                .errors
+                .push(("*".to_owned(), format!("safe mode after {recent_crashes} recent crashes; plugins disabled")));
+            return startup;
+        }
+        StartupDecision::Normal { auto_disabled, warned_once: _ } => {
+            startup.auto_disabled = auto_disabled;
+        }
+    }
+    if force_safe_mode {
+        startup.safe_mode = true;
+        return startup;
+    }
+
+    let mut search_dirs = vec![config_home.join("acanthus").join("plugins")];
+    if let Ok(data_dirs) = std::env::var("XDG_DATA_DIRS") {
+        for dir in data_dirs.split(':').filter(|s| !s.is_empty()) {
+            search_dirs.push(PathBuf::from(dir).join("acanthus").join("plugins"));
+        }
+    }
+    let enabled: Vec<_> = discover_plugins(&search_dirs, &disabled).into_iter().filter(|p| p.enabled).collect();
+    if enabled.is_empty() {
+        return startup;
+    }
+    let manifests: Vec<PluginManifest> = enabled.iter().map(|p| p.manifest.clone()).collect();
+    let order = match resolve_load_order(&manifests) {
+        Ok(order) => order,
+        Err(err) => {
+            startup.errors.push(("*".to_owned(), err.to_string()));
+            return startup;
+        }
+    };
+    let host_id = BuildId::current();
+    let mut loader = PluginLoader::new();
+    for idx in order {
+        let plugin = &enabled[idx];
+        startup.ordered.push(plugin.manifest.name.clone());
+        if !plugin.library.is_file() {
+            startup
+                .errors
+                .push((plugin.manifest.name.clone(), format!("missing library {}", plugin.library.display())));
+            continue;
+        }
+        let mut registrar = PluginRegistrar::new(&plugin.manifest.name, builtins.iter().cloned());
+        match loader.load_library(&plugin.library, &host_id, &mut registrar, false) {
+            Ok(()) => startup.loaded.push(plugin.manifest.name.clone()),
+            Err(err) => {
+                startup.errors.push((plugin.manifest.name.clone(), err.to_string()));
+            }
+        }
+    }
+    startup
+}
+
+pub(crate) fn now_unix_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 fn value_to_json(value: &Value) -> JsonValue {
@@ -705,6 +799,7 @@ mod tests {
             "--reduced-motion",
             "-d",
             "--supervise",
+            "--safe-mode",
         ]))
         .unwrap();
         assert_eq!(
@@ -716,6 +811,7 @@ mod tests {
                 reduced_motion: true,
                 daemon: true,
                 supervise: true,
+                safe_mode: true,
             }
         );
         assert!(parse_run_args(&args(&["--unknown"])).is_err());
@@ -859,5 +955,60 @@ mod tests {
         assert_eq!(val, Value::Text("Shell".into()));
         assert!(acanthus_markup::Expr::parse("action(\"menu\")").unwrap().check(&scope, &functions).is_empty());
         assert!(!acanthus_markup::Expr::parse("t(\"missing\")").unwrap().check(&scope, &functions).is_empty());
+    }
+
+    #[test]
+    fn host_plugin_loader_honours_safe_mode_two_strikes_and_dependency_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("cfg");
+        let state = tmp.path().join("state");
+        let plugins_root = cfg.join("acanthus/plugins");
+        let base_dir = plugins_root.join("base-plug");
+        let app_dir = plugins_root.join("app-plug");
+        let bad_dir = plugins_root.join("crashy");
+        std::fs::create_dir_all(&base_dir).unwrap();
+        std::fs::create_dir_all(&app_dir).unwrap();
+        std::fs::create_dir_all(&bad_dir).unwrap();
+        std::fs::write(base_dir.join("plugin.toml"), "name = \"base-plug\"\nversion = \"1.0\"\n").unwrap();
+        std::fs::write(
+            app_dir.join("plugin.toml"),
+            "name = \"app-plug\"\nversion = \"1.0\"\nrequires = [\"base-plug\"]\n",
+        )
+        .unwrap();
+        std::fs::write(bad_dir.join("plugin.toml"), "name = \"crashy\"\nversion = \"1.0\"\n").unwrap();
+
+        let builtins = vec!["Text".to_owned()];
+        let forced = load_host_plugins(&cfg, &state, true, &builtins, 10_000);
+        assert!(forced.safe_mode);
+        assert!(forced.ordered.is_empty());
+
+        let mut journal = CrashJournal::load(state.join("acanthus/crashes.json"));
+        for ts in [9_900, 9_950] {
+            journal
+                .record(acanthus_app::CrashRecord {
+                    timestamp_secs: ts,
+                    blamed_plugin: Some("crashy".into()),
+                    reason: "panic".into(),
+                    report_path: String::new(),
+                })
+                .unwrap();
+        }
+        let normal = load_host_plugins(&cfg, &state, false, &builtins, 10_000);
+        assert!(!normal.safe_mode);
+        assert_eq!(normal.auto_disabled, vec!["crashy".to_owned()]);
+        assert_eq!(normal.ordered, vec!["base-plug".to_owned(), "app-plug".to_owned()]);
+        assert_eq!(normal.errors.len(), 2);
+
+        journal
+            .record(acanthus_app::CrashRecord {
+                timestamp_secs: 9_990,
+                blamed_plugin: None,
+                reason: "sigsegv".into(),
+                report_path: String::new(),
+            })
+            .unwrap();
+        let auto_safe = load_host_plugins(&cfg, &state, false, &builtins, 10_000);
+        assert!(auto_safe.safe_mode);
+        assert!(auto_safe.ordered.is_empty());
     }
 }

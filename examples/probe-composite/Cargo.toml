@@ -1,0 +1,17 @@
+[package]
+name = "probe-composite"
+description = "E8.11 consumer readiness performance acceptance probe combining all probe categories against section 8 budgets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+acanthus-anim.workspace = true
+acanthus-app.workspace = true
+acanthus-core.workspace = true
+acanthus-image.workspace = true
+acanthus-markup.workspace = true
+acanthus-runtime.workspace = true
+acanthus-scene.workspace = true
+acanthus-widgets.workspace = true

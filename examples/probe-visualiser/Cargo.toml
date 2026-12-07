@@ -1,0 +1,17 @@
+[package]
+name = "probe-visualiser"
+description = "E8.9 consumer readiness probe: audio spectrum and equalizer curve editor drawn by canvas and shader"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+acanthus-anim.workspace = true
+acanthus-app.workspace = true
+acanthus-core.workspace = true
+acanthus-image.workspace = true
+acanthus-scene.workspace = true
+acanthus-wayland.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

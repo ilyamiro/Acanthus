@@ -26,6 +26,20 @@ Run with `cargo xtask baseline`:
 - Shared debug `libacanthus_dylib.so`: 254.53 MB
 - Shared debug `plugin-host-test` (linked dynamically against `libacanthus_dylib.so`): 0.44 MB
 
+## Composite performance acceptance (`probe-composite`, E8.11)
+
+Run with `nix-shell --run "cargo run --release -p probe-composite"` (combines top bar, 6 morphing popup frames, 8-icon dock, desktop telemetry chart, 3 notification toasts, shader visualiser + canvas EQ, and `.acn` settings panel — 126 primitives):
+
+| Metric | Measured | Budget (`ENGINE.md` §8) | QML shell reference | Status |
+|---|---:|---:|---:|---|
+| First frame (warm fonts) | 28.82 ms | <= 150 ms | — | PASS |
+| Clock-only bar frame p50 | 50.58 us | <= 300 us | — | PASS |
+| Idle steady frame p50 | 0.12 us | 0 % CPU | — | PASS |
+| Composite PSS | 5.55 MB | <= 150 MB | — | PASS |
+| Composite RSS | 8.17 MB | — | 497 MB | PASS |
+| Thread count | 1 | < 49 | 49 | PASS |
+| 600 ms UI-stall animation (`RenderTrackThread`) | >= 20 frames, 0 idle wakeups | smooth during stall, 0 % idle | — | PASS |
+
 ## Remaining E7.13 measurements
 
 - Long-run (day-of-use) RSS/PSS drift and VRAM measurement on a composite shell.

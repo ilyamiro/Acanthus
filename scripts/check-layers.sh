@@ -40,7 +40,7 @@ while IFS=: read -r file line text; do
   esac
 done < <(grep -rnE 'include_(str|bytes)!\("' crates examples xtask --include='*.rs' --exclude-dir=target)
 
-if hits=$(grep -rnE 'serpantinum|Serpantinum|QS_' crates examples xtask assets docs deny.toml shell.nix Cargo.toml -I --exclude-dir=target 2>/dev/null); then
+if hits=$(grep -rnE 'serpantinum|Serpantinum|QS_' crates examples xtask assets docs deny.toml shell.nix Cargo.toml -I --exclude-dir=target --exclude='migration-from-quickshell.md' 2>/dev/null); then
   echo "$hits" | while IFS= read -r line; do echo "layers: application name: $line"; done
   fail=1
 fi

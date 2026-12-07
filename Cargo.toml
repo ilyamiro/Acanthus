@@ -29,6 +29,8 @@ members = [
     "examples/probe-desktop-widget",
     "examples/probe-settings",
     "examples/probe-notify",
+    "examples/probe-visualiser",
+    "examples/probe-composite",
     "xtask",
 ]
 exclude = ["plugins"]

@@ -23,7 +23,7 @@ const USAGE: &str = "usage:
   acanthus new FILE                           write a starter file
   acanthus preview [--size WxH] [--reduced-motion] [--global NAME]... FILE
                                               open a file in a window with live reload
-  acanthus run [-c NAME | -p PATH] [-n NAME] [-d] [--supervise] [--size WxH] [--reduced-motion]
+  acanthus run [-c NAME | -p PATH] [-n NAME] [-d] [--supervise] [--safe-mode] [--size WxH] [--reduced-motion]
                                               run a configuration with live reload
   acanthus shot [--size WxH] [--scale S] [--script STEPS] [--time MS] [--reduced-motion] [--global NAME]... FILE OUT.png
                                               render a file offscreen to a picture
@@ -255,6 +255,10 @@ fn run_host(args: &[String]) -> Result<i32, String> {
     let _ = std::fs::OpenOptions::new().create(true).append(true).open(&registration.log);
     if parsed.reduced_motion {
         acanthus_anim::set_reduced_motion(true);
+    }
+    if let Ok(state) = state_home() {
+        let builtins: Vec<String> = standard_registry().names().into_iter().map(str::to_owned).collect();
+        let _ = host::load_host_plugins(&home, &state, parsed.safe_mode, &builtins, host::now_unix_secs());
     }
     host::run_window(
         path,
