@@ -13,7 +13,78 @@ pub struct Built {
     pub root: NodeId,
     /// The node of every component that declared an `id`.
     pub ids: HashMap<String, NodeId>,
+    locals: Rc<Locals>,
+    initial: HashMap<(String, String), Value>,
     _effects: Vec<Effect>,
+}
+
+impl Built {
+    pub(crate) fn carry_state_to(&self, next: &Built) {
+        let current = snapshot_props(&self.locals);
+        let next_ids = next.locals.ids.borrow();
+        for ((id, prop), live) in current {
+            let key = (id.clone(), prop.clone());
+            let Some(was_initial) = self.initial.get(&key) else { continue };
+            if &live == was_initial || next.initial.get(&key) != Some(was_initial) {
+                continue;
+            }
+            let Some((widget, props)) = next_ids.get(&id) else { continue };
+            let Some(spec) = widget.props().iter().find(|s| s.name == prop) else { continue };
+            set_prop(props, spec.name, spec.kind, live);
+        }
+    }
+}
+
+fn read_prop(props: &Props, name: &str, kind: Kind) -> Option<Value> {
+    Some(match kind {
+        Kind::Number => Value::Number(props.number(name).get_untracked().into()),
+        Kind::Text => Value::Text(props.text(name).get_untracked()),
+        Kind::Bool => Value::Bool(props.bool(name).get_untracked()),
+        Kind::Color => Value::Color(props.color(name).get_untracked()),
+        Kind::Index => Value::Number(props.index(name).get_untracked() as f64),
+        Kind::TextList => Value::List(props.text_list(name).get_untracked().into_iter().map(Value::Text).collect()),
+        Kind::NumberList => {
+            Value::List(props.number_list(name).get_untracked().into_iter().map(|n| Value::Number(n.into())).collect())
+        }
+        _ => return None,
+    })
+}
+
+fn set_prop(props: &Props, name: &str, kind: Kind, value: Value) {
+    match (kind, value) {
+        (Kind::Number, Value::Number(n)) => props.number(name).set(n as f32),
+        (Kind::Text, Value::Text(t)) => props.text(name).set(t),
+        (Kind::Bool, Value::Bool(b)) => props.bool(name).set(b),
+        (Kind::Color, Value::Color(c)) => props.color(name).set(c),
+        (Kind::Index, Value::Number(n)) if n >= 0.0 && n.fract() == 0.0 => props.index(name).set(n as usize),
+        (Kind::TextList, Value::List(items)) => {
+            if let Some(texts) =
+                items.into_iter().map(|v| if let Value::Text(t) = v { Some(t) } else { None }).collect()
+            {
+                props.text_list(name).set(texts);
+            }
+        }
+        (Kind::NumberList, Value::List(items)) => {
+            if let Some(nums) =
+                items.into_iter().map(|v| if let Value::Number(n) = v { Some(n as f32) } else { None }).collect()
+            {
+                props.number_list(name).set(nums);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn snapshot_props(locals: &Locals) -> HashMap<(String, String), Value> {
+    let mut out = HashMap::new();
+    for (id, (widget, props)) in locals.ids.borrow().iter() {
+        for spec in widget.props() {
+            if let Some(value) = read_prop(props, spec.name, spec.kind) {
+                out.insert((id.clone(), spec.name.to_owned()), value);
+            }
+        }
+    }
+    out
 }
 
 type IdEntry = (Rc<dyn Widget>, Rc<Props>);
@@ -439,7 +510,8 @@ pub fn build(
             Err(d) => tracing::warn!("binding: {}", d.message),
         }));
     }
-    Ok(Built { root, ids: walk.ids, _effects: effects })
+    let initial = snapshot_props(&locals);
+    Ok(Built { root, ids: walk.ids, locals, initial, _effects: effects })
 }
 
 #[cfg(test)]

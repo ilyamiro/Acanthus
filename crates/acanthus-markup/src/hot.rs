@@ -77,6 +77,9 @@ impl Hot {
         match result {
             Ok(built) => {
                 if let Some(old) = self.built.replace(built) {
+                    if let Some(current) = &self.built {
+                        old.carry_state_to(current);
+                    }
                     scene.remove(old.root);
                 }
                 if let Some(band) = self.band.take() {
@@ -129,12 +132,13 @@ mod tests {
         }
 
         fn props(&self) -> &'static [PropSpec] {
-            const PROPS: &[PropSpec] = &[PropSpec::number("width", || Prop::number(1.0))];
+            const PROPS: &[PropSpec] =
+                &[PropSpec::number("width", || Prop::number(1.0)), PropSpec::number("height", || Prop::number(2.0))];
             PROPS
         }
 
         fn build(&self, scene: &mut Scene, parent: NodeId, props: &Props) -> NodeId {
-            scene.add(parent, Node::rect().width(props.number("width")).height(2.0))
+            scene.add(parent, Node::rect().width(props.number("width")).height(props.number("height")))
         }
     }
 
@@ -206,5 +210,25 @@ mod tests {
         let root = scene.root();
         assert!(hot.reload(&mut scene, root).is_err());
         assert!(hot.built().is_none());
+    }
+
+    #[test]
+    fn state_of_a_same_id_node_survives_reload_until_markup_changes_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut hot, mut scene, path) = rig(&dir, "Box { id: card\nwidth: 5\nheight: 10 }");
+        let root = scene.root();
+        hot.reload(&mut scene, root).unwrap();
+        scene.get(hot.built().unwrap().root).unwrap().width.clone().unwrap().set(14.0);
+        std::fs::write(&path, "Box { id: card\nwidth: 5\nheight: 20 }").unwrap();
+        hot.reload(&mut scene, root).unwrap();
+        assert_eq!(width(&scene, &hot), 14.0);
+        let height = scene.get(hot.built().unwrap().root).unwrap().height.clone().unwrap().get_untracked();
+        assert_eq!(height, 20.0);
+        std::fs::write(&path, "Box { id: card\nwidth: 5\nheight: 30 }").unwrap();
+        hot.reload(&mut scene, root).unwrap();
+        assert_eq!(width(&scene, &hot), 14.0);
+        std::fs::write(&path, "Box { id: card\nwidth: 9\nheight: 30 }").unwrap();
+        hot.reload(&mut scene, root).unwrap();
+        assert_eq!(width(&scene, &hot), 9.0);
     }
 }
