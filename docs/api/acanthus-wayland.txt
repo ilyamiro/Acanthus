@@ -62,6 +62,14 @@ acanthus_wayland::DragOutcome: enum [Clone, Copy, Debug, Eq, PartialEq]
 acanthus_wayland::DragOutcome::Cancelled: variant 
 acanthus_wayland::DragOutcome::Dropped: variant (DropAction)
 acanthus_wayland::DragOutcome::Running: variant 
+acanthus_wayland::ImeState: struct [Debug, Default]
+acanthus_wayland::ImeState::commit_string: fn commit_string (& mut self , text : Option < String >)
+acanthus_wayland::ImeState::delete_surrounding_text: fn delete_surrounding_text (& mut self , before_length : u32 , after_length : u32)
+acanthus_wayland::ImeState::done: fn done (& mut self) -> Vec < ImeEvent >
+acanthus_wayland::ImeState::is_enabled: fn is_enabled (& self) -> bool
+acanthus_wayland::ImeState::new: fn new () -> Self
+acanthus_wayland::ImeState::preedit_string: fn preedit_string (& mut self , text : Option < String > , cursor_begin : i32 , cursor_end : i32)
+acanthus_wayland::ImeState::set_enabled: fn set_enabled (& mut self , enabled : bool) -> u32
 acanthus_wayland::LayerConfig.anchor: Anchor
 acanthus_wayland::LayerConfig.clear: Color
 acanthus_wayland::LayerConfig.exclusive_zone: i32
@@ -127,6 +135,8 @@ acanthus_wayland::PopupEdge::Right: variant
 acanthus_wayland::PopupEdge::Top: variant 
 acanthus_wayland::PopupEdge::TopLeft: variant 
 acanthus_wayland::PopupEdge::TopRight: variant 
+acanthus_wayland::PresentPolicy: enum [Clone, Copy, Debug, Default, Eq, PartialEq]
+acanthus_wayland::PresentPolicy::FullCommit: variant 
 acanthus_wayland::ResizeEdge: enum [Clone, Copy, Debug, Eq, PartialEq]
 acanthus_wayland::ResizeEdge::Bottom: variant 
 acanthus_wayland::ResizeEdge::BottomLeft: variant 

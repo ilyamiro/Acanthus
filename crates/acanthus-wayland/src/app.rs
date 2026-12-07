@@ -201,7 +201,7 @@ pub struct State {
     cursor_shapes: Option<CursorShapeManager>,
     pointers: Vec<(wl_pointer::WlPointer, Option<WpCursorShapeDeviceV1>)>,
     keyboards: Vec<wl_keyboard::WlKeyboard>,
-    keyboard_focus: Option<SurfaceId>,
+    pub(crate) keyboard_focus: Option<SurfaceId>,
     modifiers: Modifiers,
     pointer_serial: u32,
     applied_cursor: CursorShape,
@@ -209,6 +209,7 @@ pub struct State {
     pub(crate) shm: Shm,
     pub(crate) captures: crate::capture::Captures,
     pub(crate) dnd: crate::dnd::Dnd,
+    pub(crate) ime: crate::ime::Ime,
     pub(crate) surfaces: slotmap::SlotMap<SurfaceId, SurfaceWindow>,
     gpu: Option<Gpu>,
     fonts: Fonts,
@@ -281,6 +282,7 @@ impl App {
             shm: Shm::bind(&globals, &qh)?,
             captures: crate::capture::Captures::bind(&globals, &qh),
             dnd: crate::dnd::Dnd::bind(&globals, &qh),
+            ime: crate::ime::Ime::bind(&globals, &qh),
             surfaces: slotmap::SlotMap::with_key(),
             gpu: None,
             fonts: Fonts::new(),
@@ -526,7 +528,11 @@ impl State {
         if let Some(seat) = self.seats.first().cloned() {
             let qh = self.qh.clone();
             self.dnd.ensure_device(&seat, &qh);
+            self.ime.ensure_device(&seat, &qh);
         }
+        let cursor_rect =
+            self.keyboard_focus.and_then(|id| self.surfaces.get(id)).and_then(|s| s.scene.ime_cursor_rect());
+        self.ime.sync(cursor_rect);
         let drags: Vec<crate::dnd::DragRequest> = self.handle.drags.borrow_mut().drain(..).collect();
         for request in drags {
             crate::dnd::start_drag(self, request);
@@ -560,6 +566,7 @@ impl State {
                 surface.draw(gpu, &self.qh);
             }
         }
+        self.apply_opaque_regions();
         let lost: Vec<SurfaceId> = self.surfaces.iter().filter(|(_, s)| s.lost).map(|(id, _)| id).collect();
         if !lost.is_empty() {
             self.rebuild_surfaces(lost);
@@ -583,6 +590,39 @@ impl State {
             surface.frame_pending = false;
             if surface.configured {
                 surface.reconfigure(gpu);
+            }
+        }
+    }
+
+    fn apply_opaque_regions(&mut self) {
+        for surface in self.surfaces.values_mut() {
+            let wanted = if surface.clear.a >= 1.0 && surface.size.0 > 0 && surface.size.1 > 0 {
+                vec![acanthus_core::Rect::new(0.0, 0.0, surface.size.0 as f32, surface.size.1 as f32)]
+            } else {
+                surface.scene.opaque_rects()
+            };
+            if surface.applied_opaque.as_ref() == Some(&wanted) {
+                continue;
+            }
+            let wl = surface.wl_surface().clone();
+            match smithay_client_toolkit::compositor::Region::new(&self.compositor) {
+                Ok(region) => {
+                    for r in &wanted {
+                        let x = r.x.ceil() as i32;
+                        let y = r.y.ceil() as i32;
+                        let right = r.right().floor() as i32;
+                        let bottom = r.bottom().floor() as i32;
+                        if right > x && bottom > y {
+                            region.add(x, y, right - x, bottom - y);
+                        }
+                    }
+                    wl.set_opaque_region(Some(region.wl_region()));
+                    wl.commit();
+                    surface.applied_opaque = Some(wanted);
+                }
+                Err(e) => {
+                    tracing::warn!("cannot create opaque region: {e}");
+                }
             }
         }
     }
@@ -716,6 +756,7 @@ impl State {
             dirty: true,
             lost: false,
             applied_region: None,
+            applied_opaque: None,
             applied_keyboard: None,
             applied_raised: None,
             applied_geometry: None,

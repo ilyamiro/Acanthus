@@ -1,3 +1,6 @@
+//! Theme-driven widget library for Acanthus built on the reactive scene graph and component contract.
+#![deny(missing_docs)]
+
 pub mod button;
 pub mod chart;
 pub mod choice;
@@ -21,6 +24,7 @@ pub mod text_area;
 pub mod timing;
 pub mod toggle;
 pub mod tooltip;
+pub mod video;
 pub mod wallpaper_blur;
 pub mod wave;
 pub mod wheel;
@@ -55,6 +59,7 @@ pub fn standard_registry() -> component::Registry {
     registry.register(selector::NumberSelectorComponent);
     registry.register(selector::TimeSelectorComponent);
     registry.register(text_area::TextAreaComponent);
+    registry.register(video::VideoComponent);
     registry.register(wallpaper_blur::WallpaperBlurComponent);
     registry.register(wave::WaveSeekComponent);
     registry.register(wave::FluidWaveComponent);
@@ -96,6 +101,7 @@ mod tests {
                 "TimeSelector",
                 "Toggle",
                 "Tooltip",
+                "Video",
                 "WallpaperBlur",
                 "WaveSeek"
             ]

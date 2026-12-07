@@ -38,6 +38,55 @@ acanthus_app::actions::Verb::Open: variant
 acanthus_app::actions::Verb::Toggle: variant 
 acanthus_app::actions::Verb::parse: fn parse (word : & str) -> Option < Verb >
 acanthus_app::actions::Verb::word: fn word (self) -> & 'static str
+acanthus_app::containment::PluginBlameTable: struct [Clone, Debug, Default]
+acanthus_app::containment::PluginBlameTable::current_name: fn current_name (& self) -> Option < String >
+acanthus_app::containment::PluginBlameTable::insert: fn insert (& self , id : PluginId , name : impl Into < String >)
+acanthus_app::containment::PluginBlameTable::name_of: fn name_of (& self , id : PluginId) -> Option < String >
+acanthus_app::containment::PluginBlameTable::new: fn new () -> Self
+acanthus_app::containment::PluginContainment: struct
+acanthus_app::containment::PluginContainment::blame_table: fn blame_table (& self) -> PluginBlameTable
+acanthus_app::containment::PluginContainment::drain_events: fn drain_events (& mut self) -> Vec < QuarantineEvent >
+acanthus_app::containment::PluginContainment::is_quarantined: fn is_quarantined (& self , name : & str) -> bool
+acanthus_app::containment::PluginContainment::new: fn new () -> Self
+acanthus_app::containment::PluginContainment::quarantine: fn quarantine (& mut self , id : PluginId , reason : impl Into < String >)
+acanthus_app::containment::PluginContainment::register_plugin: fn register_plugin (& mut self , name : impl Into < String >) -> PluginId
+acanthus_app::containment::PluginContainment::run_guarded: fn run_guarded < R > (& mut self , id : PluginId , f : impl FnOnce () -> R) -> Option < R >
+acanthus_app::containment::PluginContainment::scope_mut: fn scope_mut (& mut self , id : PluginId) -> Option < & mut Scope >
+acanthus_app::containment::QuarantineEvent.plugin: String
+acanthus_app::containment::QuarantineEvent.reason: String
+acanthus_app::containment::QuarantineEvent: struct [Clone, Debug, Eq, PartialEq]
+acanthus_app::containment::StartupDecision: enum [Clone, Debug, Eq, PartialEq]
+acanthus_app::containment::StartupDecision::Normal: variant { # [doc = " Plugins newly auto-disabled after >= 2 blamed crashes in 24 hours."] auto_disabled : Vec < String > , # [doc = " Plugins with exactly 1 blamed crash in 24 hours (loaded normally with a notification)."] warned_once : Vec < String > , }
+acanthus_app::containment::StartupDecision::SafeMode: variant { # [doc = " Number of recent crashes that triggered safe mode."] recent_crashes : usize , }
+acanthus_app::containment::Watchdog: struct
+acanthus_app::containment::Watchdog::beat: fn beat (& self)
+acanthus_app::containment::Watchdog::spawn: fn spawn (timeout : Duration , check_interval : Duration , blame : PluginBlameTable , mut on_freeze : impl FnMut (String) + Send + 'static ,) -> Self
+acanthus_app::containment::evaluate_startup_policy: fn evaluate_startup_policy (journal : & CrashJournal , disabled : & mut DisabledPlugins , now_secs : u64 ,) -> StartupDecision
+acanthus_app::crash::CrashContext: struct
+acanthus_app::crash::CrashContext::new: fn new (report_dir : PathBuf , journal_path : PathBuf) -> Self
+acanthus_app::crash::CrashContext::record_crash: fn record_crash (& self , reason : & str , blamed_override : Option < & str > , backtrace : & str) -> io :: Result < PathBuf >
+acanthus_app::crash::CrashContext::set_blamed_provider: fn set_blamed_provider (& self , provider : impl Fn () -> Option < String > + Send + Sync + 'static)
+acanthus_app::crash::CrashContext::set_last_action: fn set_last_action (& self , action : impl Into < String >)
+acanthus_app::crash::CrashContext::set_stage: fn set_stage (& self , stage : impl Into < String >)
+acanthus_app::crash::CrashJournal: struct [Clone, Debug]
+acanthus_app::crash::CrashJournal::blamed_counts_since: fn blamed_counts_since (& self , since_secs : u64) -> BTreeMap < String , usize >
+acanthus_app::crash::CrashJournal::blamed_since: fn blamed_since (& self , plugin : & str , since_secs : u64) -> usize
+acanthus_app::crash::CrashJournal::crashes_since: fn crashes_since (& self , since_secs : u64) -> usize
+acanthus_app::crash::CrashJournal::entries: fn entries (& self) -> & [CrashRecord]
+acanthus_app::crash::CrashJournal::load: fn load (path : impl Into < PathBuf >) -> Self
+acanthus_app::crash::CrashJournal::path: fn path (& self) -> & Path
+acanthus_app::crash::CrashJournal::record: fn record (& mut self , entry : CrashRecord) -> io :: Result < () >
+acanthus_app::crash::CrashRecord.blamed_plugin: Option < String >
+acanthus_app::crash::CrashRecord.reason: String
+acanthus_app::crash::CrashRecord.report_path: String
+acanthus_app::crash::CrashRecord.timestamp_secs: u64
+acanthus_app::crash::CrashRecord: struct [Clone, Debug, Deserialize, Eq, PartialEq, Serialize]
+acanthus_app::crash::distributor: fn distributor () -> & 'static str
+acanthus_app::crash::format_crash_report: fn format_crash_report (timestamp_secs : u64 , pid : u32 , reason : & str , stage : & str , last_action : & str , blamed_plugin : Option < & str > , backtrace : & str ,) -> String
+acanthus_app::crash::install_crash_handler: fn install_crash_handler (report_dir : PathBuf , journal_path : PathBuf) -> Arc < CrashContext >
+acanthus_app::crash::now_secs: fn now_secs () -> u64
+acanthus_app::crash::version_string: fn version_string () -> String
+acanthus_app::crash::write_crash_report: fn write_crash_report (report_dir : & Path , reason : & str , stage : & str , last_action : & str , blamed_plugin : Option < & str > , backtrace : & str ,) -> io :: Result < PathBuf >
 acanthus_app::dismiss::Spec.alive: Signal < bool >
 acanthus_app::dismiss::Spec.close: Rc < dyn Fn () >
 acanthus_app::dismiss::Spec.popup: Rc < dyn Fn () -> Rect >
@@ -57,6 +106,60 @@ acanthus_app::keybindings::Keybindings::start: fn start < D : 'static > (self : 
 acanthus_app::menu::SUBMENU_OVERLAP: const SUBMENU_OVERLAP: i32
 acanthus_app::menu::context_popup: fn context_popup (anchor : (i32 , i32 , i32 , i32) , size : (u32 , u32)) -> PopupConfig
 acanthus_app::menu::submenu_popup: fn submenu_popup (parent_width : i32 , row_top : i32 , row_height : i32 , size : (u32 , u32)) -> PopupConfig
+acanthus_app::plugin::BuildId.commit: String
+acanthus_app::plugin::BuildId.features: String
+acanthus_app::plugin::BuildId.panic_strategy: String
+acanthus_app::plugin::BuildId.rustc: String
+acanthus_app::plugin::BuildId.version: String
+acanthus_app::plugin::BuildId: struct [Clone, Debug, Deserialize, Eq, PartialEq, Serialize]
+acanthus_app::plugin::BuildId::check_compatible: fn check_compatible (& self , plugin : & BuildId) -> Result < () , PluginError >
+acanthus_app::plugin::BuildId::current: fn current () -> Self
+acanthus_app::plugin::BuildId::summary: fn summary (& self) -> String
+acanthus_app::plugin::DisabledPlugins: struct [Clone, Debug]
+acanthus_app::plugin::DisabledPlugins::disable: fn disable (& mut self , name : & str) -> std :: io :: Result < () >
+acanthus_app::plugin::DisabledPlugins::enable: fn enable (& mut self , name : & str) -> std :: io :: Result < () >
+acanthus_app::plugin::DisabledPlugins::is_disabled: fn is_disabled (& self , name : & str) -> bool
+acanthus_app::plugin::DisabledPlugins::load: fn load (path : impl Into < PathBuf >) -> Self
+acanthus_app::plugin::DiscoveredPlugin.dir: PathBuf
+acanthus_app::plugin::DiscoveredPlugin.enabled: bool
+acanthus_app::plugin::DiscoveredPlugin.library: PathBuf
+acanthus_app::plugin::DiscoveredPlugin.manifest: PluginManifest
+acanthus_app::plugin::DiscoveredPlugin: struct [Clone, Debug, Eq, PartialEq]
+acanthus_app::plugin::PluginError: enum [Debug, Eq, Error, PartialEq]
+acanthus_app::plugin::PluginError::AbortPanicStrategy: variant (String)
+acanthus_app::plugin::PluginError::BuildIdMismatch: variant { # [doc = " Host build summary."] host : String , # [doc = " Plugin build summary."] plugin : String , }
+acanthus_app::plugin::PluginError::Collision: variant (String)
+acanthus_app::plugin::PluginError::Cycle: variant (String)
+acanthus_app::plugin::PluginError::Load: variant (String)
+acanthus_app::plugin::PluginError::Manifest: variant (String)
+acanthus_app::plugin::PluginError::MissingDependency: variant { # [doc = " Plugin declaring the requirement."] plugin : String , # [doc = " Missing dependency name."] dependency : String , }
+acanthus_app::plugin::PluginError::Register: variant (String)
+acanthus_app::plugin::PluginExports.actions: Vec < String >
+acanthus_app::plugin::PluginExports.components: Vec < String >
+acanthus_app::plugin::PluginExports.modules: Vec < String >
+acanthus_app::plugin::PluginExports.services: Vec < String >
+acanthus_app::plugin::PluginExports: struct [Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize]
+acanthus_app::plugin::PluginLoader: struct [Debug, Default]
+acanthus_app::plugin::PluginLoader::load_library: fn load_library (& mut self , library_path : & Path , host_id : & BuildId , registrar : & mut PluginRegistrar , dev_reload : bool ,) -> Result < () , PluginError >
+acanthus_app::plugin::PluginLoader::loaded: fn loaded (& self) -> & [String]
+acanthus_app::plugin::PluginLoader::new: fn new () -> Self
+acanthus_app::plugin::PluginManifest.acanthus: String
+acanthus_app::plugin::PluginManifest.description: String
+acanthus_app::plugin::PluginManifest.exports: PluginExports
+acanthus_app::plugin::PluginManifest.name: String
+acanthus_app::plugin::PluginManifest.requires: Vec < String >
+acanthus_app::plugin::PluginManifest.version: String
+acanthus_app::plugin::PluginManifest: struct [Clone, Debug, Deserialize, Eq, PartialEq, Serialize]
+acanthus_app::plugin::PluginManifest::from_dir: fn from_dir (dir : & Path) -> Result < Self , PluginError >
+acanthus_app::plugin::PluginManifest::library_filename: fn library_filename (& self) -> String
+acanthus_app::plugin::PluginManifest::parse: fn parse (source : & str) -> Result < Self , PluginError >
+acanthus_app::plugin::PluginRegistrar: struct [Debug, Default]
+acanthus_app::plugin::PluginRegistrar::new: fn new (namespace : impl Into < String > , builtins : impl IntoIterator < Item = String >) -> Self
+acanthus_app::plugin::PluginRegistrar::register: fn register (& mut self , item : & str) -> Result < String , PluginError >
+acanthus_app::plugin::PluginRegistrar::registered: fn registered (& self) -> & BTreeSet < String >
+acanthus_app::plugin::discover_plugins: fn discover_plugins (search_dirs : & [PathBuf] , disabled : & DisabledPlugins) -> Vec < DiscoveredPlugin >
+acanthus_app::plugin::plugin: macro
+acanthus_app::plugin::resolve_load_order: fn resolve_load_order (manifests : & [PluginManifest]) -> Result < Vec < usize > , PluginError >
 acanthus_app::popup::Popup: trait
 acanthus_app::popup::Popup::close: required fn close (& self)
 acanthus_app::popup::Popup::group: provided fn group (& self) -> Option < & 'static str >
@@ -65,6 +168,43 @@ acanthus_app::popup::Popup::names: required fn names (& self) -> & 'static [& 's
 acanthus_app::popup::Popup::open: required fn open (& self , arg : & str)
 acanthus_app::popup::Popup::toggle: provided fn toggle (& self , arg : & str)
 acanthus_app::popup::closing_on_escape: fn closing_on_escape (close : impl Fn () + 'static , mut keys : impl FnMut (& acanthus_scene :: KeyEvent) -> bool + 'static ,) -> impl FnMut (& acanthus_scene :: KeyEvent) -> bool + 'static
+acanthus_app::report::FrameSample.display_ms: f32
+acanthus_app::report::FrameSample.frame_ms: f32
+acanthus_app::report::FrameSample.layout_ms: f32
+acanthus_app::report::FrameSample.primitives: usize
+acanthus_app::report::FrameSample: struct [Clone, Copy, Debug, Deserialize, PartialEq, Serialize]
+acanthus_app::report::FrameSummary.avg_display_ms: f32
+acanthus_app::report::FrameSummary.avg_layout_ms: f32
+acanthus_app::report::FrameSummary.avg_primitives: usize
+acanthus_app::report::FrameSummary.count: usize
+acanthus_app::report::FrameSummary.late_frames: usize
+acanthus_app::report::FrameSummary.max_ms: f32
+acanthus_app::report::FrameSummary.p50_ms: f32
+acanthus_app::report::FrameSummary.p95_ms: f32
+acanthus_app::report::FrameSummary.p99_ms: f32
+acanthus_app::report::FrameSummary: struct [Clone, Debug, Deserialize, PartialEq, Serialize]
+acanthus_app::report::FrameSummary::from_samples: fn from_samples (samples : & [FrameSample] , budget_ms : f32) -> Self
+acanthus_app::report::PerfReport.budget_ms: f32
+acanthus_app::report::PerfReport.duration_secs: u64
+acanthus_app::report::PerfReport.frames: FrameSummary
+acanthus_app::report::PerfReport.system: SystemSnapshot
+acanthus_app::report::PerfReport: struct [Clone, Debug, Deserialize, PartialEq, Serialize]
+acanthus_app::report::PerfReport::to_markdown: fn to_markdown (& self) -> String
+acanthus_app::report::ProcessLoad.name: String
+acanthus_app::report::ProcessLoad.ticks: u64
+acanthus_app::report::ProcessLoad: struct [Clone, Debug, Deserialize, Eq, PartialEq, Serialize]
+acanthus_app::report::SystemSnapshot.adapter: String
+acanthus_app::report::SystemSnapshot.busiest_processes: Vec < ProcessLoad >
+acanthus_app::report::SystemSnapshot.cpu_freq_mhz: Option < u32 >
+acanthus_app::report::SystemSnapshot.cpu_temp_c: Option < f32 >
+acanthus_app::report::SystemSnapshot.pss_kb: Option < u64 >
+acanthus_app::report::SystemSnapshot.rss_kb: Option < u64 >
+acanthus_app::report::SystemSnapshot.threads: Option < u32 >
+acanthus_app::report::SystemSnapshot.version: String
+acanthus_app::report::SystemSnapshot: struct [Clone, Debug, Deserialize, PartialEq, Serialize]
+acanthus_app::report::SystemSnapshot::collect: fn collect (adapter : Option < & str >) -> Self
+acanthus_app::report::parse_proc_stat: fn parse_proc_stat (line : & str) -> Option < ProcessLoad >
+acanthus_app::report::parse_status_kb: fn parse_status_kb (text : & str , key : & str) -> Option < u64 >
 acanthus_app::start_all: fn start_all < 'm , Cx : ? Sized , M : Module < Cx > + ? Sized + 'm > (modules : impl IntoIterator < Item = & 'm M > , app : & mut App , cx : & Cx , mut on_stage : impl FnMut (& str) ,) -> Result < Vec < Running > , Box < dyn Error > >
 acanthus_app::testing::Action: enum [Clone, Debug, PartialEq]
 acanthus_app::testing::Action::Click: variant (MouseButton)
@@ -115,5 +255,7 @@ acanthus_app::testing::Step.action: Action
 acanthus_app::testing::Step.at_ms: u32
 acanthus_app::testing::Step: struct [Clone, Debug, PartialEq]
 impl Default for acanthus_app::Slot
+impl Default for acanthus_app::containment::PluginContainment
+impl Drop for acanthus_app::containment::Watchdog
 impl fmt :: Display for acanthus_app::testing::ScriptError
 impl std :: error :: Error for acanthus_app::testing::ScriptError

@@ -556,6 +556,8 @@ acanthus_widgets::tooltip::TooltipSpec.text: Signal < String >
 acanthus_widgets::tooltip::TooltipSpec.window: Signal < Vec2 >
 acanthus_widgets::tooltip::TooltipSpec: struct
 acanthus_widgets::tooltip::tooltip: fn tooltip (scene : & mut Scene , parent : NodeId , spec : TooltipSpec) -> NodeId
+acanthus_widgets::video::VideoComponent: struct
+acanthus_widgets::video::parse_fill_mode: fn parse_fill_mode (name : & str) -> FillMode
 acanthus_widgets::wallpaper_blur::BLUR_MAX: const BLUR_MAX: f32
 acanthus_widgets::wallpaper_blur::MAX_FILL_ALPHA: const MAX_FILL_ALPHA: f32
 acanthus_widgets::wallpaper_blur::Spec.active: Signal < bool >
@@ -631,6 +633,7 @@ impl Component for acanthus_widgets::tabs::TabsComponent
 impl Component for acanthus_widgets::text_area::TextAreaComponent
 impl Component for acanthus_widgets::toggle::ToggleComponent
 impl Component for acanthus_widgets::tooltip::TooltipComponent
+impl Component for acanthus_widgets::video::VideoComponent
 impl Component for acanthus_widgets::wallpaper_blur::WallpaperBlurComponent
 impl Component for acanthus_widgets::wave::FluidWaveComponent
 impl Component for acanthus_widgets::wave::WaveSeekComponent

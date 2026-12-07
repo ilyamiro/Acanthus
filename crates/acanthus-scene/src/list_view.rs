@@ -349,13 +349,13 @@ struct Entry<T> {
 }
 
 fn run_transition(
-    scene: &Scene,
+    scene: &mut Scene,
     node: NodeId,
     anims: &[NumberAnimation],
     (along, cross): (f32, Option<f32>),
     vertical: bool,
 ) -> Option<Parallel> {
-    let target = scene.get(node)?;
+    let target = scene.get_mut(node)?;
     let dest = if vertical {
         Vec2::new(cross.unwrap_or_else(|| target.x.get_untracked()), along)
     } else {
@@ -365,19 +365,22 @@ fn run_transition(
     let mut moved = [false; 2];
     for anim in anims {
         let (signal, end) = match anim.prop {
-            Prop::X => (&target.x, Some(dest.x)),
-            Prop::Y => (&target.y, Some(dest.y)),
-            Prop::Opacity => (&target.opacity, None),
-            Prop::Scale => (&target.scale, None),
-            Prop::Rotation => (&target.rotation, None),
+            Prop::X => (&mut target.x, Some(dest.x)),
+            Prop::Y => (&mut target.y, Some(dest.y)),
+            Prop::Opacity => (&mut target.opacity, None),
+            Prop::Scale => (&mut target.scale, None),
+            Prop::Rotation => (&mut target.rotation, None),
             other => {
                 tracing::warn!("view transition cannot animate {}", other.name());
                 continue;
             }
         };
+        let current = signal.get_untracked();
+        if signal.is_static() {
+            *signal = Signal::new(current);
+        }
         moved[0] |= anim.prop == Prop::X;
         moved[1] |= anim.prop == Prop::Y;
-        let current = signal.get_untracked();
         let to = anim.to.or(end).unwrap_or(current);
         let tween = Tween::new(signal, to, anim.ms, anim.easing).from(anim.from.unwrap_or(current));
         group = Some(group.unwrap_or_default().with(tween));

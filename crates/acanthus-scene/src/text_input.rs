@@ -35,8 +35,36 @@ type TextCallback = RefCell<Option<Box<dyn FnMut(&str)>>>;
 
 type KeyFilter = RefCell<Option<Box<dyn FnMut(&KeyEvent) -> bool>>>;
 
+/// Uncommitted IME preedit string and cursor span in character offsets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Preedit {
+    /// Preedit text currently being composed.
+    pub text: String,
+    /// Start of the preedit cursor or highlight in characters.
+    pub cursor_begin: usize,
+    /// End of the preedit cursor or highlight in characters.
+    pub cursor_end: usize,
+}
+
+/// An input-method event delivered from `text-input-v3` on `done`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImeEvent {
+    /// Updates or clears the active preedit composition string.
+    Preedit(Option<Preedit>),
+    /// Commits composed text at the cursor.
+    Commit(String),
+    /// Deletes UTF-8 bytes before and after the cursor.
+    DeleteSurrounding {
+        /// Byte count before the cursor to delete.
+        before_bytes: usize,
+        /// Byte count after the cursor to delete.
+        after_bytes: usize,
+    },
+}
+
 struct Inner {
     text: Signal<String>,
+    preedit: Signal<Option<Preedit>>,
     cursor: Signal<usize>,
     anchor: Signal<usize>,
     password: Signal<bool>,
@@ -78,6 +106,7 @@ impl TextInput {
         TextInput {
             inner: Rc::new(Inner {
                 text: Signal::new(text),
+                preedit: Signal::new(None),
                 cursor: Signal::new(end),
                 anchor: Signal::new(end),
                 password: Signal::new(false),
@@ -284,6 +313,62 @@ impl TextInput {
     /// Inserts `text` over the selection, dropping control characters and respecting the maximum length and validator. Returns true when the text changed.
     pub fn insert(&self, text: &str) -> bool {
         self.insert_with(text, false)
+    }
+
+    /// Signal holding the active IME preedit composition, if any.
+    pub fn preedit(&self) -> Signal<Option<Preedit>> {
+        self.inner.preedit.clone()
+    }
+
+    /// Sets or clears the active IME preedit composition.
+    pub fn set_preedit(&self, preedit: Option<Preedit>) {
+        self.inner.preedit.set(preedit);
+    }
+
+    /// Clears preedit and commits `text` from an input method.
+    pub fn commit_ime(&self, text: &str) -> bool {
+        self.inner.preedit.set(None);
+        self.insert(text)
+    }
+
+    /// Deletes `before_bytes` and `after_bytes` of UTF-8 text around the cursor, snapped to character boundaries.
+    pub fn delete_surrounding(&self, before_bytes: usize, after_bytes: usize) -> bool {
+        if self.inner.read_only.get_untracked() || (before_bytes == 0 && after_bytes == 0) {
+            return false;
+        }
+        let text = self.inner.text.get_untracked();
+        let cursor = self.inner.cursor.get_untracked();
+        let byte_pos = text.char_indices().nth(cursor).map_or(text.len(), |(i, _)| i);
+        let mut start_byte = byte_pos.saturating_sub(before_bytes);
+        while start_byte > 0 && !text.is_char_boundary(start_byte) {
+            start_byte -= 1;
+        }
+        let mut end_byte = (byte_pos + after_bytes).min(text.len());
+        while end_byte < text.len() && !text.is_char_boundary(end_byte) {
+            end_byte += 1;
+        }
+        if start_byte == end_byte {
+            return false;
+        }
+        let start_char = text[..start_byte].chars().count();
+        let end_char = text[..end_byte].chars().count();
+        let mut chars: Vec<char> = text.chars().collect();
+        chars.drain(start_char..end_char);
+        self.commit(&chars, start_char, false)
+    }
+
+    /// Applies an [`ImeEvent`] to this input.
+    pub fn apply_ime(&self, event: ImeEvent) -> bool {
+        match event {
+            ImeEvent::Preedit(p) => {
+                self.set_preedit(p);
+                true
+            }
+            ImeEvent::Commit(s) => self.commit_ime(&s),
+            ImeEvent::DeleteSurrounding { before_bytes, after_bytes } => {
+                self.delete_surrounding(before_bytes, after_bytes)
+            }
+        }
     }
 
     fn insert_with(&self, text: &str, merge: bool) -> bool {
@@ -839,7 +924,14 @@ impl Host for TextInputHost {
             }
         }
         while self.selections.len() < rects.len() {
-            let id = scene.add(self.field, Node::rect().color(self.selection_color.clone()).size(0.0, 0.0));
+            let id = scene.add(
+                self.field,
+                Node::rect()
+                    .color(self.selection_color.clone())
+                    .width(Signal::new(0.0))
+                    .height(Signal::new(0.0))
+                    .z(-1.0),
+            );
             self.selections.push(id);
         }
         for (i, id) in self.selections.iter().enumerate() {
@@ -914,10 +1006,29 @@ impl Scene {
         style: TextInputStyle,
     ) -> TextInputNodes {
         let display = Signal::new(String::new());
-        let (text, password) = (input.text(), input.password_signal());
+        let (text, password, preedit, cursor_sig) =
+            (input.text(), input.password_signal(), input.preedit(), input.cursor());
         let display_effect = {
-            let (text, password) = (text.clone(), password.clone());
-            display.bind(move || if password.get() { mask(&text.get()) } else { text.get() })
+            let (text, password, preedit, cursor_sig) =
+                (text.clone(), password.clone(), preedit.clone(), cursor_sig.clone());
+            display.bind(move || {
+                let raw = text.get();
+                if password.get() {
+                    return mask(&raw);
+                }
+                match preedit.get() {
+                    Some(p) if !p.text.is_empty() => {
+                        let cursor = cursor_sig.get();
+                        let byte = raw.char_indices().nth(cursor).map_or(raw.len(), |(i, _)| i);
+                        let mut out = String::with_capacity(raw.len() + p.text.len());
+                        out.push_str(&raw[..byte]);
+                        out.push_str(&p.text);
+                        out.push_str(&raw[byte..]);
+                        out
+                    }
+                    _ => raw,
+                }
+            })
         };
 
         let focus = field.active_focus();
@@ -925,12 +1036,14 @@ impl Scene {
 
         let clipboard = self.clipboard();
         let key_input = input.clone();
+        let ime_input = input.clone();
         let pointer_input = input.clone();
         let field = field
             .clip(true)
             .focusable(true)
             .cursor(CursorShape::Text)
             .on_key(move |event| key_input.handle_key(event, &clipboard))
+            .on_ime(move |event| ime_input.apply_ime(event))
             .on_pointer(move |event| pointer_input.pointer(event))
             .own(display_effect)
             .own(blink_effect)
@@ -940,7 +1053,8 @@ impl Scene {
         let placeholder_visible = Signal::new(true);
         let placeholder_effect = {
             let text = text.clone();
-            placeholder_visible.bind(move || text.with(|t| t.is_empty()))
+            let preedit = preedit.clone();
+            placeholder_visible.bind(move || text.with(|t| t.is_empty()) && preedit.with(|p| p.is_none()))
         };
         let placeholder = self.add(
             field,
@@ -952,18 +1066,27 @@ impl Scene {
                 .visible(placeholder_visible)
                 .own(placeholder_effect),
         );
-        let selection = self.add(field, Node::rect().color(style.selection_color.clone()).size(0.0, 0.0));
+        let selection = self.add(
+            field,
+            Node::rect().color(style.selection_color.clone()).width(Signal::new(0.0)).height(Signal::new(0.0)).z(-1.0),
+        );
         let mut text_builder = Node::text(display.clone())
             .color(style.color.clone())
             .font_size(style.font_size.clone())
             .font_weight(style.font_weight.clone())
             .font_family(style.font_family.clone());
         if input.inner.multiline.get() {
-            text_builder = text_builder.wrap_mode(WrapMode::WordOrAnywhere).width(0.0);
+            text_builder = text_builder.wrap_mode(WrapMode::WordOrAnywhere).width(Signal::new(0.0));
         }
         let text_node = self.add(field, text_builder);
-        let caret =
-            self.add(field, Node::rect().color(style.caret_color.clone()).size(CARET_WIDTH, 0.0).visible(false));
+        let caret = self.add(
+            field,
+            Node::rect()
+                .color(style.caret_color.clone())
+                .width(Signal::new(CARET_WIDTH))
+                .height(Signal::new(0.0))
+                .visible(Signal::new(false)),
+        );
 
         let fonts = self.fonts().clone();
         self.push_host(Box::new(TextInputHost {
@@ -1398,5 +1521,32 @@ mod tests {
         input.undo();
         input.clear();
         assert!(!input.undo());
+    }
+
+    #[test]
+    fn ime_preedit_commit_and_delete_surrounding_route_to_focused_field() {
+        let (mut s, input, nodes) = field_scene();
+        s.set_focus(Some(nodes.field));
+        s.frame();
+        assert!(s.ime_cursor_rect().is_some());
+
+        assert!(s.ime_event(ImeEvent::Preedit(Some(Preedit {
+            text: "にほん".into(),
+            cursor_begin: 0,
+            cursor_end: 3,
+        }))));
+        s.frame();
+        assert_eq!(input.text().get_untracked(), "");
+        if let crate::Kind::Text(t) = &s.get(nodes.text).unwrap().kind {
+            assert_eq!(t.text.get_untracked(), "にほん");
+        }
+        assert!(!s.get(nodes.placeholder).unwrap().visible.get_untracked());
+
+        assert!(s.ime_event(ImeEvent::Commit("日本".into())));
+        assert_eq!(input.text().get_untracked(), "日本");
+        assert!(input.preedit().get_untracked().is_none());
+
+        assert!(s.ime_event(ImeEvent::DeleteSurrounding { before_bytes: 3, after_bytes: 0 }));
+        assert_eq!(input.text().get_untracked(), "日");
     }
 }

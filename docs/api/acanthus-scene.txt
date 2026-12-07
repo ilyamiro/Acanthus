@@ -29,6 +29,15 @@ acanthus_scene::Anchors::top: fn top (self , margin : f32) -> Self
 acanthus_scene::Anchors::top_to: fn top_to (self , node : NodeId , edge : Edge , margin : f32) -> Self
 acanthus_scene::Anchors::v_center: fn v_center (self) -> Self
 acanthus_scene::Anchors::v_center_offset: fn v_center_offset (self , offset : f32) -> Self
+acanthus_scene::AnimatorProp: enum [Clone, Copy, Debug, Eq, Hash, PartialEq]
+acanthus_scene::AnimatorProp::Opacity: variant 
+acanthus_scene::AnimatorProp::Rotation: variant 
+acanthus_scene::AnimatorProp::Scale: variant 
+acanthus_scene::AnimatorProp::ScrollOffset: variant 
+acanthus_scene::AnimatorProp::Uniform: variant 
+acanthus_scene::AnimatorProp::X: variant 
+acanthus_scene::AnimatorProp::Y: variant 
+acanthus_scene::AnimatorProp::from_prop: fn from_prop (prop : Prop) -> Option < Self >
 acanthus_scene::AppEffect.label: & 'static str
 acanthus_scene::AppEffect.wgsl: & 'static str
 acanthus_scene::AppEffect: struct [Clone, Copy, Debug]
@@ -145,6 +154,8 @@ acanthus_scene::Elide::Left: variant
 acanthus_scene::Elide::Middle: variant 
 acanthus_scene::Elide::None: variant 
 acanthus_scene::Elide::Right: variant 
+acanthus_scene::FfmpegDecoder: struct
+acanthus_scene::FfmpegDecoder::open: fn open (source : impl AsRef < Path >) -> Result < Self , String >
 acanthus_scene::FlickDirection: enum [Clone, Copy, Debug, Default, Eq, PartialEq]
 acanthus_scene::FlickDirection::Auto: variant 
 acanthus_scene::FlickDirection::Both: variant 
@@ -183,6 +194,9 @@ acanthus_scene::Fonts::system: fn system (& self) -> RefMut < '_ , FontSystem >
 acanthus_scene::Frame.changed: bool
 acanthus_scene::Frame.primitives: & 'a [Primitive]
 acanthus_scene::Frame: struct< 'a >
+acanthus_scene::FrameRecord.samples: Vec < TrackSample >
+acanthus_scene::FrameRecord.timestamp_ms: f64
+acanthus_scene::FrameRecord: struct [Clone, Debug]
 acanthus_scene::FrameStats.display: Duration
 acanthus_scene::FrameStats.fps: f32
 acanthus_scene::FrameStats.layout: Duration
@@ -223,6 +237,10 @@ acanthus_scene::ImageStyle.source: Signal < String >
 acanthus_scene::ImageStyle.source_size: Signal < Option < Vec2 > >
 acanthus_scene::ImageStyle.status: Signal < ImageStatus >
 acanthus_scene::ImageStyle: struct
+acanthus_scene::ImeEvent: enum [Clone, Debug, Eq, PartialEq]
+acanthus_scene::ImeEvent::Commit: variant (String)
+acanthus_scene::ImeEvent::DeleteSurrounding: variant { # [doc = " Byte count before the cursor to delete."] before_bytes : usize , # [doc = " Byte count after the cursor to delete."] after_bytes : usize , }
+acanthus_scene::ImeEvent::Preedit: variant (Option < Preedit >)
 acanthus_scene::IntoSignal: trait< T >
 acanthus_scene::IntoSignal::into_signal: required fn into_signal (self) -> Signal < T >
 acanthus_scene::Item.index: Signal < usize >
@@ -467,6 +485,7 @@ acanthus_scene::Node::max_size: fn max_size (self , w : f32 , h : f32) -> Self
 acanthus_scene::Node::min_size: fn min_size (self , w : f32 , h : f32) -> Self
 acanthus_scene::Node::mipmap: fn mipmap (mut self , v : impl IntoSignal < bool >) -> Self
 acanthus_scene::Node::mouse: fn mouse (mut self , area : MouseArea) -> Self
+acanthus_scene::Node::on_ime: fn on_ime (mut self , f : impl FnMut (crate :: text_input :: ImeEvent) -> bool + 'static) -> Self
 acanthus_scene::Node::on_key: fn on_key (mut self , f : impl FnMut (& KeyEvent) -> bool + 'static) -> Self
 acanthus_scene::Node::on_link: fn on_link (mut self , f : impl FnMut (& str) + 'static) -> Self
 acanthus_scene::Node::on_pointer: fn on_pointer (mut self , f : impl FnMut (PointerEvent) + 'static) -> Self
@@ -520,6 +539,10 @@ acanthus_scene::PointerPhase: enum [Clone, Copy, Debug, PartialEq]
 acanthus_scene::PointerPhase::Drag: variant 
 acanthus_scene::PointerPhase::Press: variant 
 acanthus_scene::PointerPhase::Release: variant 
+acanthus_scene::Preedit.cursor_begin: usize
+acanthus_scene::Preedit.cursor_end: usize
+acanthus_scene::Preedit.text: String
+acanthus_scene::Preedit: struct [Clone, Debug, Eq, PartialEq]
 acanthus_scene::Primitive: enum [Clone, Debug, PartialEq]
 acanthus_scene::Primitive::Glyph: variant (Glyph)
 acanthus_scene::Primitive::Image: variant (ImageDraw)
@@ -562,6 +585,23 @@ acanthus_scene::RectStyle.corner_radii: Signal < Option < [f32 ; 4] > >
 acanthus_scene::RectStyle.gradient: Signal < Option < Gradient > >
 acanthus_scene::RectStyle.radius: Signal < f32 >
 acanthus_scene::RectStyle: struct
+acanthus_scene::RenderTrack.current: f32
+acanthus_scene::RenderTrack.curve: TrackCurve
+acanthus_scene::RenderTrack.finished: bool
+acanthus_scene::RenderTrack.id: TrackId
+acanthus_scene::RenderTrack.prop: AnimatorProp
+acanthus_scene::RenderTrack: struct [Clone, Copy, Debug, PartialEq]
+acanthus_scene::RenderTrack::advance: fn advance (& mut self , dt_s : f32) -> f32
+acanthus_scene::RenderTrack::spring: fn spring (id : TrackId , prop : AnimatorProp , from : f32 , target : f32 , params : SpringParams) -> Self
+acanthus_scene::RenderTrack::tween: fn tween (id : TrackId , prop : AnimatorProp , from : f32 , to : f32 , duration_ms : u32 , easing : Easing) -> Self
+acanthus_scene::RenderTrackThread: struct
+acanthus_scene::RenderTrackThread::cancel: fn cancel (& self , id : TrackId)
+acanthus_scene::RenderTrackThread::drain_samples: fn drain_samples (& self) -> Vec < TrackSample >
+acanthus_scene::RenderTrackThread::frame_log: fn frame_log (& self) -> Vec < FrameRecord >
+acanthus_scene::RenderTrackThread::next_id: fn next_id (& self) -> TrackId
+acanthus_scene::RenderTrackThread::spawn: fn spawn (frame_interval : Duration) -> Self
+acanthus_scene::RenderTrackThread::submit: fn submit (& self , track : RenderTrack) -> TrackId
+acanthus_scene::RenderTrackThread::wakeups: fn wakeups (& self) -> u64
 acanthus_scene::Repeater.anchor: NodeId
 acanthus_scene::Repeater.count: Signal < usize >
 acanthus_scene::Repeater: struct [Clone]
@@ -585,6 +625,8 @@ acanthus_scene::Scene::geometry: fn geometry (& self , id : NodeId) -> Option < 
 acanthus_scene::Scene::get: fn get (& self , id : NodeId) -> Option < & Node >
 acanthus_scene::Scene::get_mut: fn get_mut (& mut self , id : NodeId) -> Option < & mut Node >
 acanthus_scene::Scene::images: fn images (& self) -> & ImageStore
+acanthus_scene::Scene::ime_cursor_rect: fn ime_cursor_rect (& self) -> Option < Rect >
+acanthus_scene::Scene::ime_event: fn ime_event (& mut self , event : crate :: text_input :: ImeEvent) -> bool
 acanthus_scene::Scene::input_region: fn input_region (& self) -> Signal < Option < Vec < Rect > > >
 acanthus_scene::Scene::is_empty: fn is_empty (& self) -> bool
 acanthus_scene::Scene::key_event: fn key_event (& mut self , event : & KeyEvent) -> bool
@@ -597,6 +639,7 @@ acanthus_scene::Scene::list_view: fn list_view < T , K > (& mut self , parent : 
 acanthus_scene::Scene::loader: fn loader (& mut self , container : NodeId , active : impl IntoSignal < bool > , build : impl FnMut (& mut Scene , NodeId) -> NodeId + 'static ,) -> Loader
 acanthus_scene::Scene::needs_frame: fn needs_frame (& self) -> bool
 acanthus_scene::Scene::new: fn new (fonts : Fonts) -> Self
+acanthus_scene::Scene::opaque_rects: fn opaque_rects (& self) -> Vec < Rect >
 acanthus_scene::Scene::pointer_button: fn pointer_button (& mut self , button : MouseButton , down : bool)
 acanthus_scene::Scene::pointer_button_at: fn pointer_button_at (& mut self , button : MouseButton , down : bool , time : f32)
 acanthus_scene::Scene::pointer_leave: fn pointer_leave (& mut self)
@@ -620,6 +663,8 @@ acanthus_scene::Scene::surface_output: fn surface_output (& self) -> Signal < Op
 acanthus_scene::Scene::text_edit: fn text_edit (& mut self , parent : NodeId , field : Node , input : & TextInput , style : TextInputStyle ,) -> TextInputNodes
 acanthus_scene::Scene::text_input: fn text_input (& mut self , parent : NodeId , field : Node , input : & TextInput , style : TextInputStyle ,) -> TextInputNodes
 acanthus_scene::Scene::ui_scale: fn ui_scale (& self) -> f32
+acanthus_scene::Scene::video: fn video (& mut self , parent : NodeId , player : & VideoPlayer , fill : FillMode) -> NodeId
+acanthus_scene::Scene::video_owned: fn video_owned (& mut self , parent : NodeId , player : VideoPlayer , fill : FillMode) -> NodeId
 acanthus_scene::Scene::viewport: fn viewport (& self) -> Signal < Vec2 >
 acanthus_scene::Scene::window_focus: fn window_focus (& self) -> bool
 acanthus_scene::Scene::with_images: fn with_images (fonts : Fonts , images : ImageStore) -> Self
@@ -700,11 +745,14 @@ acanthus_scene::SurfaceOutput.size: Vec2
 acanthus_scene::SurfaceOutput: struct [Clone, Debug, PartialEq]
 acanthus_scene::TextInput: struct [Clone]
 acanthus_scene::TextInput::anchor: fn anchor (& self) -> Signal < usize >
+acanthus_scene::TextInput::apply_ime: fn apply_ime (& self , event : ImeEvent) -> bool
 acanthus_scene::TextInput::before_key: fn before_key (self , f : impl FnMut (& KeyEvent) -> bool + 'static) -> Self
 acanthus_scene::TextInput::clear: fn clear (& self)
+acanthus_scene::TextInput::commit_ime: fn commit_ime (& self , text : & str) -> bool
 acanthus_scene::TextInput::content_height: fn content_height (& self) -> Signal < f32 >
 acanthus_scene::TextInput::cursor: fn cursor (& self) -> Signal < usize >
 acanthus_scene::TextInput::delete_selection: fn delete_selection (& self) -> bool
+acanthus_scene::TextInput::delete_surrounding: fn delete_surrounding (& self , before_bytes : usize , after_bytes : usize) -> bool
 acanthus_scene::TextInput::handle_key: fn handle_key (& self , event : & KeyEvent , clipboard : & Clipboard) -> bool
 acanthus_scene::TextInput::has_selection: fn has_selection (& self) -> bool
 acanthus_scene::TextInput::index_at: fn index_at (& self , x : f32) -> usize
@@ -718,6 +766,7 @@ acanthus_scene::TextInput::on_accepted: fn on_accepted (self , f : impl FnMut (&
 acanthus_scene::TextInput::on_edited: fn on_edited (self , f : impl FnMut (& str) + 'static) -> Self
 acanthus_scene::TextInput::password: fn password (self , v : bool) -> Self
 acanthus_scene::TextInput::password_signal: fn password_signal (& self) -> Signal < bool >
+acanthus_scene::TextInput::preedit: fn preedit (& self) -> Signal < Option < Preedit > >
 acanthus_scene::TextInput::read_only: fn read_only (self , v : bool) -> Self
 acanthus_scene::TextInput::redo: fn redo (& self) -> bool
 acanthus_scene::TextInput::scroll: fn scroll (& self) -> Signal < f32 >
@@ -727,6 +776,7 @@ acanthus_scene::TextInput::select_all: fn select_all (& self)
 acanthus_scene::TextInput::selected_text: fn selected_text (& self) -> String
 acanthus_scene::TextInput::selection: fn selection (& self) -> (usize , usize)
 acanthus_scene::TextInput::set_cursor: fn set_cursor (& self , index : usize , extend : bool)
+acanthus_scene::TextInput::set_preedit: fn set_preedit (& self , preedit : Option < Preedit >)
 acanthus_scene::TextInput::set_text: fn set_text (& self , text : impl Into < String >)
 acanthus_scene::TextInput::text: fn text (& self) -> Signal < String >
 acanthus_scene::TextInput::undo: fn undo (& self) -> bool
@@ -764,6 +814,15 @@ acanthus_scene::TextStyle.v_align: Signal < VAlign >
 acanthus_scene::TextStyle.weight: Signal < u16 >
 acanthus_scene::TextStyle.wrap: Signal < WrapMode >
 acanthus_scene::TextStyle: struct
+acanthus_scene::TrackCurve: enum [Clone, Copy, Debug, PartialEq]
+acanthus_scene::TrackCurve::Spring: variant { # [doc = " Current value."] current : f32 , # [doc = " Target value."] target : f32 , # [doc = " Current velocity."] velocity : f32 , # [doc = " Spring constants."] params : SpringParams , # [doc = " Accumulated sub-step remainder in seconds."] pending_s : f32 , }
+acanthus_scene::TrackCurve::Tween: variant { # [doc = " Starting value."] from : f32 , # [doc = " Target value."] to : f32 , # [doc = " Duration in seconds; zero completes immediately."] duration_s : f32 , # [doc = " Easing curve."] easing : Easing , # [doc = " Elapsed seconds so far."] elapsed_s : f32 , }
+acanthus_scene::TrackId: struct [Clone, Copy, Debug, Eq, Hash, PartialEq]
+acanthus_scene::TrackSample.finished: bool
+acanthus_scene::TrackSample.id: TrackId
+acanthus_scene::TrackSample.prop: AnimatorProp
+acanthus_scene::TrackSample.value: f32
+acanthus_scene::TrackSample: struct [Clone, Copy, Debug, PartialEq]
 acanthus_scene::TransformOrigin: enum [Clone, Copy, Debug, Default, Eq, PartialEq]
 acanthus_scene::TransformOrigin::Bottom: variant 
 acanthus_scene::TransformOrigin::BottomLeft: variant 
@@ -779,6 +838,24 @@ acanthus_scene::VAlign: enum [Clone, Copy, Debug, Default, Eq, PartialEq]
 acanthus_scene::VAlign::Bottom: variant 
 acanthus_scene::VAlign::Center: variant 
 acanthus_scene::VAlign::Top: variant 
+acanthus_scene::VideoDecoder: trait
+acanthus_scene::VideoDecoder::duration_ms: provided fn duration_ms (& self) -> Option < u64 >
+acanthus_scene::VideoDecoder::next_frame: required fn next_frame (& mut self) -> Option < VideoFrame >
+acanthus_scene::VideoDecoder::reset: required fn reset (& mut self) -> bool
+acanthus_scene::VideoFrame.duration_ms: u32
+acanthus_scene::VideoFrame.image: Arc < Decoded >
+acanthus_scene::VideoFrame.pts_ms: u64
+acanthus_scene::VideoFrame: struct [Clone, Debug]
+acanthus_scene::VideoPlayer.frame: Signal < Option < Arc < Decoded > > >
+acanthus_scene::VideoPlayer.looping: Signal < bool >
+acanthus_scene::VideoPlayer.muted: Signal < bool >
+acanthus_scene::VideoPlayer.playing: Signal < bool >
+acanthus_scene::VideoPlayer.position_ms: Signal < u64 >
+acanthus_scene::VideoPlayer: struct
+acanthus_scene::VideoPlayer::new: fn new (decoder : Box < dyn VideoDecoder >) -> Self
+acanthus_scene::VideoPlayer::poll: fn poll (& mut self) -> bool
+acanthus_scene::VideoPlayer::start_worker: fn start_worker (mut decoder : Box < dyn VideoDecoder > , playing : bool , looping : bool , muted : bool) -> Self
+acanthus_scene::VideoPlayer::step: fn step (& mut self , dt_ms : u64) -> bool
 acanthus_scene::ViewPosition: enum [Clone, Copy, Debug, Eq, PartialEq]
 acanthus_scene::ViewPosition::Beginning: variant 
 acanthus_scene::ViewPosition::Center: variant 
@@ -791,8 +868,10 @@ acanthus_scene::WrapMode::NoWrap: variant
 acanthus_scene::WrapMode::Word: variant 
 acanthus_scene::WrapMode::WordOrAnywhere: variant 
 acanthus_scene::app_effects: fn app_effects () -> & 'static [AppEffect]
+acanthus_scene::apply_track_override: fn apply_track_override (primitives : & mut [Primitive] , range : Range < usize > , prop : AnimatorProp , value : f32)
 acanthus_scene::flags_for: fn flags_for (profile : u8) -> CacheKeyFlags
 acanthus_scene::lookup: fn lookup (flags : CacheKeyFlags) -> Option < Vec < Axis > >
+acanthus_scene::opaque_rects: fn opaque_rects (primitives : & [Primitive] , scale : f32 , viewport : Rect) -> Vec < Rect >
 acanthus_scene::register_app_effects: fn register_app_effects (effects : & 'static [AppEffect])
 impl Clone for acanthus_scene::Item
 impl Default for acanthus_scene::Constraints
@@ -805,5 +884,8 @@ impl Default for acanthus_scene::LayerFx
 impl Default for acanthus_scene::ListViewConfig
 impl Default for acanthus_scene::TextInput
 impl Default for acanthus_scene::TextInputStyle
+impl Drop for acanthus_scene::FfmpegDecoder
+impl Drop for acanthus_scene::RenderTrackThread
 impl IntoSignal < LayerEffect > for acanthus_scene::LayerEffect
 impl IntoSignal < Option < Gradient > > for acanthus_scene::Gradient
+impl VideoDecoder for acanthus_scene::FfmpegDecoder

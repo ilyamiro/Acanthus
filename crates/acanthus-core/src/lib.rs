@@ -10,5 +10,8 @@ pub mod reactive;
 /// Colour, rectangle and scaling helpers.
 pub mod types;
 pub use list::ListSignal;
-pub use reactive::{Effect, Memo, Scope, Signal, Tracker, batch, epoch, untrack};
+pub use reactive::{
+    Effect, Memo, PluginGuard, PluginId, Scope, Signal, Tracker, batch, clear_plugin_panic_handler, current_plugin,
+    enter_plugin, epoch, set_plugin_panic_handler, untrack,
+};
 pub use types::{Affine2, Color, Rect, Vec2, darken, lighten, scaled};

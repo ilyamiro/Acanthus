@@ -876,6 +876,43 @@ impl Scene {
         false
     }
 
+    /// Delivers an input-method event to the focused node and its ancestors. Returns true when handled.
+    pub fn ime_event(&mut self, event: crate::text_input::ImeEvent) -> bool {
+        let mut current = self.focus;
+        while let Some(id) = current {
+            let Some(node) = self.nodes.get_mut(id) else { return false };
+            if let Some(handler) = node.ime.as_mut()
+                && handler(event.clone())
+            {
+                return true;
+            }
+            current = node.parent;
+        }
+        false
+    }
+
+    /// Logical rectangle of the focused IME-capable node for positioning input-method popups, or `None` when no text input is focused.
+    pub fn ime_cursor_rect(&self) -> Option<Rect> {
+        let mut current = self.focus;
+        while let Some(id) = current {
+            let node = self.nodes.get(id)?;
+            if node.ime.is_some() {
+                return self.geometry.get(id).copied();
+            }
+            current = node.parent;
+        }
+        None
+    }
+
+    /// Logical rectangles known to be completely opaque in the last built display list, for `wl_surface::set_opaque_region`.
+    pub fn opaque_rects(&self) -> Vec<Rect> {
+        crate::display::opaque_rects(
+            &self.primitives,
+            self.scale,
+            Rect::new(0.0, 0.0, self.viewport.x, self.viewport.y),
+        )
+    }
+
     /// The cursor shape of the topmost hovered node that requests one.
     pub fn cursor_shape(&self) -> CursorShape {
         self.hovered.iter().rev().find_map(|id| self.nodes.get(*id).and_then(|n| n.cursor)).unwrap_or_default()

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use acanthus_app::Actions;
+use acanthus_app::{Actions, FrameSample, FrameSummary, PerfReport, SystemSnapshot, install_crash_handler};
 use acanthus_core::Color;
 use acanthus_io::{IpcClient, IpcRegistry, IpcServer};
 use acanthus_markup::{Functions, Hot, Value, bind_actions, bind_i18n};
@@ -201,12 +201,22 @@ fn json_to_value(value: &JsonValue) -> Result<Value, String> {
     }
 }
 
-pub(crate) fn bind_host_ipc(ipc: &IpcRegistry, actions: &Rc<Actions>, hot: Rc<RefCell<Hot>>) {
+pub(crate) fn bind_host_ipc(
+    ipc: &IpcRegistry,
+    actions: &Rc<Actions>,
+    hot: Rc<RefCell<Hot>>,
+    stats: Rc<RefCell<Vec<FrameSample>>>,
+) {
     actions.serve(ipc, "actions", "handleCommand");
     let methods_reg = ipc.clone();
     ipc.register("host", "methods", move |_| {
         let list: Vec<JsonValue> = methods_reg.methods().into_iter().map(|(t, m)| json!([t, m])).collect();
         Ok(JsonValue::Array(list))
+    });
+    let stats_ref = stats;
+    ipc.register("host", "stats", move |_| {
+        let items = stats_ref.borrow();
+        serde_json::to_value(&*items).map_err(|e| e.to_string())
     });
     let reload_hot = hot.clone();
     ipc.register("host", "reload", move |_| {
@@ -278,10 +288,21 @@ pub(crate) fn run_window(
     let functions = host_functions(&path, &actions);
     let hot = Rc::new(RefCell::new(Hot::new(path, registry, Rc::new(functions), Rc::new(Declared(globals)))));
     hot.borrow_mut().watch(&app.loop_handle()).map_err(|e| e.to_string())?;
+    let stats = Rc::new(RefCell::new(Vec::<FrameSample>::new()));
+    let _crash = socket.as_ref().map(|sock| {
+        let report_dir = sock.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
+        let journal = std::env::var_os("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/state")))
+            .unwrap_or_else(|| report_dir.clone())
+            .join("acanthus")
+            .join("crashes.json");
+        install_crash_handler(report_dir, journal)
+    });
     let _ipc = match socket {
         Some(sock) => {
             let ipc = IpcRegistry::new();
-            bind_host_ipc(&ipc, &actions, hot.clone());
+            bind_host_ipc(&ipc, &actions, hot.clone(), stats.clone());
             Some(IpcServer::bind(&app.loop_handle(), &sock, ipc).map_err(|e| e.to_string())?)
         }
         None => None,
@@ -300,6 +321,22 @@ pub(crate) fn run_window(
         if let Some(scene) = state.scene_mut(surface) {
             let root = scene.root();
             let _ = hot.borrow_mut().poll(scene, root);
+            let s = scene.stats().get_untracked();
+            if s.primitives > 0 || s.layout > Duration::ZERO || s.display > Duration::ZERO {
+                let layout_ms = s.layout.as_secs_f32() * 1000.0;
+                let display_ms = s.display.as_secs_f32() * 1000.0;
+                let mut buf = stats.borrow_mut();
+                buf.push(FrameSample {
+                    frame_ms: layout_ms + display_ms,
+                    layout_ms,
+                    display_ms,
+                    primitives: s.primitives,
+                });
+                if buf.len() > 2048 {
+                    let excess = buf.len() - 2048;
+                    buf.drain(..excess);
+                }
+            }
         }
     });
     app.run().map_err(|e| e.to_string())
@@ -434,6 +471,58 @@ pub(crate) fn reload_command(dir: &Path, args: &[String], out: &mut dyn Write) -
     let sock = instance.socket.ok_or_else(|| format!("instance {} has no ipc socket", instance.pid))?;
     IpcClient::call(&sock, "host", "reload", &[]).map_err(|e| e.to_string())?;
     let _ = writeln!(out, "reloaded {} {}", instance.pid, instance.name);
+    Ok(0)
+}
+
+pub(crate) fn report_command(dir: &Path, args: &[String], out: &mut dyn Write) -> Result<i32, String> {
+    let TargetFlags { pid, name, rest } = parse_target_flags(args)?;
+    let mut duration_secs: u64 = 30;
+    let mut output_path: Option<PathBuf> = None;
+    let mut it = rest.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--duration" => {
+                let raw = it.next().ok_or("--duration needs seconds")?;
+                duration_secs = raw.parse().map_err(|_| "--duration needs seconds".to_owned())?;
+            }
+            "--output" | "-o" => {
+                let raw = it.next().ok_or(format!("{a} needs a file path"))?;
+                output_path = Some(PathBuf::from(raw));
+            }
+            _ => return Err(format!("unknown flag `{a}` for report")),
+        }
+    }
+    let mut samples: Vec<FrameSample> = Vec::new();
+    if let Ok(instance) = resolve_instance(dir, pid, name.as_deref())
+        && let Some(sock) = instance.socket
+    {
+        let start = Instant::now();
+        let target = Duration::from_secs(duration_secs);
+        loop {
+            if let Ok(reply) = IpcClient::call(&sock, "host", "stats", &[])
+                && let Ok(batch) = serde_json::from_value::<Vec<FrameSample>>(reply)
+            {
+                samples = batch;
+            }
+            if start.elapsed() >= target {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(250).min(target.saturating_sub(start.elapsed())));
+        }
+    }
+    let report = PerfReport {
+        duration_secs,
+        budget_ms: 16.67,
+        frames: FrameSummary::from_samples(&samples, 16.67),
+        system: SystemSnapshot::collect(None),
+    };
+    let md = report.to_markdown();
+    match output_path {
+        Some(path) => std::fs::write(&path, md).map_err(|e| format!("{}: {e}", path.display()))?,
+        None => {
+            let _ = write!(out, "{md}");
+        }
+    }
     Ok(0)
 }
 
@@ -657,7 +746,9 @@ mod tests {
 
         let mut event_loop: EventLoop<'static, ()> = EventLoop::try_new().unwrap();
         let ipc = IpcRegistry::new();
-        bind_host_ipc(&ipc, &actions, hot.clone());
+        let stats =
+            Rc::new(RefCell::new(vec![FrameSample { frame_ms: 4.5, layout_ms: 1.5, display_ms: 3.0, primitives: 16 }]));
+        bind_host_ipc(&ipc, &actions, hot.clone(), stats);
         let _server = IpcServer::bind(&event_loop.handle(), &guard.socket, ipc).unwrap();
 
         let run_cli = |event_loop: &mut EventLoop<'static, ()>, cli_args: &[&str]| -> String {
@@ -701,6 +792,21 @@ mod tests {
         }
         assert!(worker.join().unwrap().contains("reloaded"));
         assert!(hot.borrow_mut().poll(&mut scene, root).unwrap().is_ok());
+
+        let dir_path = dir.path().to_path_buf();
+        let worker = std::thread::spawn(move || {
+            let mut out = Vec::new();
+            let args = vec!["--duration".to_owned(), "0".to_owned()];
+            assert_eq!(report_command(&dir_path, &args, &mut out).unwrap(), 0);
+            String::from_utf8(out).unwrap()
+        });
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !worker.is_finished() && Instant::now() < deadline {
+            event_loop.dispatch(Duration::from_millis(10), &mut ()).unwrap();
+        }
+        let report_md = worker.join().unwrap();
+        assert!(report_md.contains("# Acanthus performance report"));
+        assert!(report_md.contains("| Samples | 1 |"));
     }
 
     #[test]

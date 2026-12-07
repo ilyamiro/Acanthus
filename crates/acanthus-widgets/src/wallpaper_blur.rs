@@ -1,34 +1,51 @@
+//! Blurred wallpaper backdrop rendered behind translucent surfaces.
+
 use crate::component::{Component, Prop, PropSpec, Props};
 use acanthus_anim::Keep;
 use acanthus_core::{Color, Rect, Signal, Vec2};
 use acanthus_scene::{Anchors, FillMode, LayerEffect, Node, NodeId, Scene};
 
+/// Maximum blur radius and padding in logical pixels.
 pub const BLUR_MAX: f32 = 64.0;
+/// Maximum fill alpha so blurred backdrops remain subtly translucent.
 pub const MAX_FILL_ALPHA: f32 = 0.98;
 
+/// Configuration for building a blurred wallpaper [`backdrop`].
 pub struct Spec {
+    /// Whether the blur backdrop is active and visible.
     pub active: Signal<bool>,
+    /// Wallpaper image source path or URL.
     pub source: Signal<String>,
+    /// Full output screen size in logical pixels.
     pub screen: Signal<Vec2>,
+    /// Origin of this surface on the output screen.
     pub origin: Signal<Vec2>,
+    /// Backdrop opacity.
     pub fill_alpha: Signal<f32>,
+    /// Uniform corner radius.
     pub radius: Signal<f32>,
+    /// Optional per-corner radii overriding `radius`.
     pub radii: Signal<Option<[f32; 4]>>,
+    /// UI scale factor applied to blur padding.
     pub scale: f32,
 }
 
+/// Computes the wallpaper image offset needed to align with `surface` and `bounds` inside a `pad`-padded layer.
 pub fn image_origin(bounds: Rect, pad: f32, surface: Vec2) -> (f32, f32) {
     (pad - bounds.x - surface.x, pad - bounds.y - surface.y)
 }
 
+/// Returns the layer dimensions expanded by `pad` on every side to avoid blur edge darkening.
 pub fn padded_size(bounds: Rect, pad: f32) -> (f32, f32) {
     (bounds.w + pad * 2.0, bounds.h + pad * 2.0)
 }
 
+/// Clamps `element_opacity` to [`MAX_FILL_ALPHA`].
 pub fn alpha_for(element_opacity: f32) -> f32 {
     element_opacity.min(MAX_FILL_ALPHA)
 }
 
+/// Builds a screen-aligned blurred wallpaper backdrop under `parent`.
 pub fn backdrop(scene: &mut Scene, parent: NodeId, spec: Spec) -> NodeId {
     let mut keep = Keep::default();
     let pad = (BLUR_MAX * spec.scale).round();

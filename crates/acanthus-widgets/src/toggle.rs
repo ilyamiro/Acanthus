@@ -1,3 +1,5 @@
+//! Boolean toggle switch widget with pop/flash press feel and eased knob travel.
+
 use std::rc::Rc;
 
 use acanthus_anim::Easing;
@@ -9,6 +11,7 @@ use crate::component::{Component, Prop, PropSpec, Props};
 use crate::timing::{BASE, FAST, SLOW};
 use acanthus_anim::Keep;
 
+/// Default press feel parameters for [`toggle`].
 pub const TOGGLE: Feel = Feel {
     pop_peak: 1.05,
     pop_in_ms: 100,
@@ -18,25 +21,41 @@ pub const TOGGLE: Feel = Feel {
     sound: "reusables/toggle/sfx.wav",
 };
 
+/// Unscaled track width in logical pixels.
 pub const WIDTH: f32 = 44.0;
+/// Unscaled track height in logical pixels.
 pub const HEIGHT: f32 = 24.0;
 const INSET: f32 = 3.0;
 
+/// Configuration for building a [`toggle`] switch.
 pub struct ToggleSpec {
+    /// Horizontal position in the parent.
     pub x: Signal<f32>,
+    /// Vertical position in the parent.
     pub y: Signal<f32>,
+    /// UI scale factor applied to track and knob dimensions.
     pub scale: f32,
+    /// Maximum corner radius of the track.
     pub corner: f32,
+    /// Checked state signal.
     pub checked: Signal<bool>,
+    /// Track colour when checked.
     pub accent: Signal<Color>,
+    /// Track colour when unchecked.
     pub base: Signal<Color>,
+    /// Knob colour when checked.
     pub handle_on: Signal<Color>,
+    /// Knob colour when unchecked.
     pub handle_off: Signal<Color>,
+    /// Whether user interaction is enabled.
     pub enabled: Signal<bool>,
+    /// Click sound callback.
     pub sound: Sound,
+    /// Callback invoked with the requested next checked state.
     pub on_toggle: Rc<dyn Fn(bool)>,
 }
 
+/// Builds a toggle switch under `parent` and returns its root node id.
 pub fn toggle(scene: &mut Scene, parent: NodeId, spec: ToggleSpec) -> NodeId {
     let mut keep = Keep::default();
     let s = |value: f32| (value * spec.scale).round();

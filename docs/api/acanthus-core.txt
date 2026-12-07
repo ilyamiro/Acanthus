@@ -17,18 +17,28 @@ acanthus_core::list::ListSignal::with: fn with < R > (& self , f : impl FnOnce (
 acanthus_core::reactive::Effect: struct
 acanthus_core::reactive::Effect::leak: fn leak (self)
 acanthus_core::reactive::Effect::new: fn new (f : impl FnMut () + 'static) -> Self
+acanthus_core::reactive::Effect::new_in_plugin: fn new_in_plugin (plugin : PluginId , f : impl FnMut () + 'static) -> Self
 acanthus_core::reactive::Memo.signal: Signal < T >
 acanthus_core::reactive::Memo: struct< T >
 acanthus_core::reactive::Memo::get: fn get (& self) -> T
 acanthus_core::reactive::Memo::new: fn new (mut f : impl FnMut () -> T + 'static) -> Self
 acanthus_core::reactive::Memo::split: fn split (self) -> (Signal < T > , Effect)
+acanthus_core::reactive::PluginGuard: struct
+acanthus_core::reactive::PluginId: struct [Clone, Copy, Debug, Eq, Hash, PartialEq]
+acanthus_core::reactive::PluginId::new: fn new (raw : u32) -> Option < Self >
+acanthus_core::reactive::PluginId::raw: fn raw (self) -> u32
 acanthus_core::reactive::Scope: struct [Default]
 acanthus_core::reactive::Scope::add: fn add (& mut self , value : impl std :: any :: Any)
 acanthus_core::reactive::Scope::derive: fn derive < T : PartialEq + 'static > (& mut self , f : impl FnMut () -> T + 'static) -> Signal < T >
+acanthus_core::reactive::Scope::effect: fn effect (& mut self , f : impl FnMut () + 'static)
+acanthus_core::reactive::Scope::for_plugin: fn for_plugin (plugin : PluginId) -> Self
+acanthus_core::reactive::Scope::plugin_id: fn plugin_id (& self) -> Option < PluginId >
 acanthus_core::reactive::Signal: struct< T >
 acanthus_core::reactive::Signal::bind: fn bind (& self , mut f : impl FnMut () -> T + 'static) -> Effect
+acanthus_core::reactive::Signal::constant: fn constant (value : T) -> Self
 acanthus_core::reactive::Signal::get: fn get (& self) -> T
 acanthus_core::reactive::Signal::get_untracked: fn get_untracked (& self) -> T
+acanthus_core::reactive::Signal::is_static: fn is_static (& self) -> bool
 acanthus_core::reactive::Signal::new: fn new (value : T) -> Self
 acanthus_core::reactive::Signal::ptr_eq: fn ptr_eq (& self , other : & Signal < T >) -> bool
 acanthus_core::reactive::Signal::set: fn set (& self , value : T)
@@ -44,7 +54,11 @@ acanthus_core::reactive::Tracker::mark_dirty: fn mark_dirty (& self)
 acanthus_core::reactive::Tracker::new: fn new () -> Self
 acanthus_core::reactive::Tracker::track: fn track < R > (& self , f : impl FnOnce () -> R) -> R
 acanthus_core::reactive::batch: fn batch < R > (f : impl FnOnce () -> R) -> R
+acanthus_core::reactive::clear_plugin_panic_handler: fn clear_plugin_panic_handler ()
+acanthus_core::reactive::current_plugin: fn current_plugin () -> Option < PluginId >
+acanthus_core::reactive::enter_plugin: fn enter_plugin (id : PluginId) -> PluginGuard
 acanthus_core::reactive::epoch: fn epoch () -> u64
+acanthus_core::reactive::set_plugin_panic_handler: fn set_plugin_panic_handler (handler : impl FnMut (PluginId , String) + 'static)
 acanthus_core::reactive::untrack: fn untrack < R > (f : impl FnOnce () -> R) -> R
 acanthus_core::types::Color.a: f32
 acanthus_core::types::Color.b: f32
@@ -89,6 +103,7 @@ impl Default for acanthus_core::list::ListSignal
 impl Default for acanthus_core::reactive::Signal
 impl Default for acanthus_core::reactive::Tracker
 impl Drop for acanthus_core::reactive::Effect
+impl Drop for acanthus_core::reactive::PluginGuard
 impl Drop for acanthus_core::reactive::Tracker
 impl fmt :: Debug for acanthus_core::reactive::Effect
 impl fmt :: Debug for acanthus_core::reactive::Signal

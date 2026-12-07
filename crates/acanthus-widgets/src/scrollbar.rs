@@ -196,7 +196,7 @@ mod tests {
             color: Color::hex(0x888888),
         };
         let (nodes, flickable) = scroll_view(&mut scene, root, spec);
-        let content = scene.add(nodes.content, Node::rect().size(80.0, 200.0));
+        let content = scene.add(nodes.content, Node::rect().width(Signal::new(80.0)).height(200.0));
         scene.frame();
         assert_eq!(flickable.content_height.get_untracked(), 200.0);
         let frame = scene.get(nodes.viewport).unwrap().parent().unwrap();

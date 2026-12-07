@@ -703,3 +703,90 @@ fn pixel_aligned(rect: Rect) -> Rect {
     let y = rect.y.floor();
     Rect::new(x, y, rect.right().ceil() - x, rect.bottom().ceil() - y)
 }
+
+/// Logical rectangles known to be completely opaque (alpha 1, square corners, axis-aligned, outside offscreen layers) clipped to `viewport`. Used for `wl_surface::set_opaque_region`.
+pub fn opaque_rects(primitives: &[Primitive], scale: f32, viewport: Rect) -> Vec<Rect> {
+    if scale <= 0.0 || viewport.is_empty() {
+        return Vec::new();
+    }
+    let inv_scale = 1.0 / scale;
+    let mut layer_depth = 0usize;
+    let mut rects = Vec::new();
+    for prim in primitives {
+        match prim {
+            Primitive::LayerBegin(_) => layer_depth += 1,
+            Primitive::LayerEnd => layer_depth = layer_depth.saturating_sub(1),
+            Primitive::Quad(q) if layer_depth == 0 => {
+                if q.radius > 0.0 || q.radii.iter().any(|&r| r > 0.0) {
+                    continue;
+                }
+                if q.clip.shape.is_some() {
+                    continue;
+                }
+                let opaque = q.start.a >= 1.0 && (q.orientation.is_none() || q.end.a >= 1.0);
+                if !opaque {
+                    continue;
+                }
+                let m = q.transform.matrix2;
+                if m.x_axis.y.abs() > 1e-4 || m.y_axis.x.abs() > 1e-4 {
+                    continue;
+                }
+                let device = transformed_bounds(q.transform, q.rect).intersect(&q.clip.rect);
+                if device.is_empty() {
+                    continue;
+                }
+                let logical = device.scale(inv_scale).intersect(&viewport);
+                if !logical.is_empty() {
+                    if (logical.x - viewport.x).abs() < 1e-3
+                        && (logical.y - viewport.y).abs() < 1e-3
+                        && (logical.w - viewport.w).abs() < 1e-3
+                        && (logical.h - viewport.h).abs() < 1e-3
+                    {
+                        return vec![viewport];
+                    }
+                    rects.push(logical);
+                }
+            }
+            _ => {}
+        }
+    }
+    rects
+}
+
+#[cfg(test)]
+mod opaque_tests {
+    use super::*;
+
+    fn quad(rect: Rect, color: Color) -> Quad {
+        Quad {
+            rect,
+            start: color,
+            end: color,
+            orientation: None,
+            radius: 0.0,
+            radii: [0.0; 4],
+            border_width: 0.0,
+            border_color: Color::TRANSPARENT,
+            clip: Clip::rect(Rect::new(0.0, 0.0, 400.0, 200.0)),
+            transform: Affine2::IDENTITY,
+        }
+    }
+
+    #[test]
+    fn opaque_rects_keeps_solid_square_quads_and_skips_translucent_rounded_and_rotated() {
+        let vp = Rect::new(0.0, 0.0, 200.0, 100.0);
+        let solid = quad(Rect::new(0.0, 0.0, 200.0, 100.0), Color::WHITE);
+        let mut rounded = solid;
+        rounded.radius = 6.0;
+        let translucent = quad(Rect::new(0.0, 0.0, 200.0, 100.0), Color::rgba(1.0, 1.0, 1.0, 0.5));
+        let mut rotated = solid;
+        rotated.transform = Affine2::from_angle(0.2);
+
+        let out = opaque_rects(
+            &[Primitive::Quad(rounded), Primitive::Quad(translucent), Primitive::Quad(rotated), Primitive::Quad(solid)],
+            2.0,
+            vp,
+        );
+        assert_eq!(out, vec![Rect::new(0.0, 0.0, 100.0, 50.0)]);
+    }
+}

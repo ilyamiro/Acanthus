@@ -2,7 +2,10 @@ use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::fmt;
+use std::num::NonZeroU32;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use slotmap::{SlotMap, new_key_type};
 
@@ -12,15 +15,58 @@ new_key_type! {
 
 const MAX_FLUSH_RUNS: usize = 100_000;
 
+/// Non-zero identifier of a loaded native plugin, carried by plugin-owned [`Scope`]s and [`Effect`]s.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PluginId(NonZeroU32);
+
+impl PluginId {
+    /// Creates a [`PluginId`] from a non-zero raw integer.
+    pub fn new(raw: u32) -> Option<Self> {
+        NonZeroU32::new(raw).map(PluginId)
+    }
+
+    /// Underlying non-zero integer.
+    pub fn raw(self) -> u32 {
+        self.0.get()
+    }
+}
+
+static CURRENT_PLUGIN: AtomicU32 = AtomicU32::new(0);
+
+/// Returns the [`PluginId`] currently executing on the host, or `None` when outside plugin code. Async-signal-safe.
+pub fn current_plugin() -> Option<PluginId> {
+    PluginId::new(CURRENT_PLUGIN.load(Ordering::Acquire))
+}
+
+/// RAII guard that sets [`current_plugin`] to `id` on creation and restores the previous value on drop.
+pub struct PluginGuard {
+    prev: u32,
+}
+
+impl Drop for PluginGuard {
+    fn drop(&mut self) {
+        CURRENT_PLUGIN.store(self.prev, Ordering::Release);
+    }
+}
+
+/// Marks `id` as the currently executing plugin until the returned [`PluginGuard`] is dropped.
+pub fn enter_plugin(id: PluginId) -> PluginGuard {
+    let prev = CURRENT_PLUGIN.swap(id.raw(), Ordering::AcqRel);
+    PluginGuard { prev }
+}
+
+type PluginPanicHandler = Box<dyn FnMut(PluginId, String)>;
+
 struct EffectSlot {
     run: Option<Box<dyn FnMut()>>,
     queued: bool,
     height: u32,
+    plugin: Option<PluginId>,
 }
 
 impl EffectSlot {
-    fn new(run: Box<dyn FnMut()>) -> Self {
-        EffectSlot { run: Some(run), queued: false, height: 0 }
+    fn new(run: Box<dyn FnMut()>, plugin: Option<PluginId>) -> Self {
+        EffectSlot { run: Some(run), queued: false, height: 0, plugin }
     }
 }
 
@@ -34,6 +80,31 @@ struct Runtime {
     batch_depth: Cell<u32>,
     flushing: Cell<bool>,
     epoch: Cell<u64>,
+    plugin_panic: RefCell<Option<PluginPanicHandler>>,
+}
+
+/// Registers a thread-local handler invoked whenever a plugin-owned [`Effect`] panics.
+pub fn set_plugin_panic_handler(handler: impl FnMut(PluginId, String) + 'static) {
+    RT.with(|rt| {
+        *rt.plugin_panic.borrow_mut() = Some(Box::new(handler));
+    });
+}
+
+/// Clears the thread-local plugin panic handler.
+pub fn clear_plugin_panic_handler() {
+    let _ = RT.try_with(|rt| {
+        *rt.plugin_panic.borrow_mut() = None;
+    });
+}
+
+fn panic_payload_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_owned()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "unknown panic payload".to_owned()
+    }
 }
 
 thread_local! {
@@ -131,16 +202,41 @@ fn run_effect(id: EffectId) {
         let mut effects = rt.effects.borrow_mut();
         let slot = effects.get_mut(id)?;
         slot.queued = false;
-        slot.run.take()
+        Some((slot.run.take()?, slot.plugin))
     });
-    let Some(mut f) = taken else { return };
+    let Some((mut f, plugin)) = taken else { return };
 
     let (prev, prev_running) = RT.with(|rt| (rt.observer.replace(Some(id)), rt.running.replace(Some(id))));
-    f();
+    let panicked = match plugin {
+        Some(pid) => {
+            let _guard = enter_plugin(pid);
+            catch_unwind(AssertUnwindSafe(&mut *f)).err()
+        }
+        None => {
+            f();
+            None
+        }
+    };
     RT.with(|rt| {
         rt.observer.set(prev);
         rt.running.set(prev_running);
     });
+
+    if let (Some(pid), Some(payload)) = (plugin, panicked) {
+        let msg = panic_payload_message(payload);
+        let handler = RT.with(|rt| rt.plugin_panic.borrow_mut().take());
+        if let Some(mut h) = handler {
+            h(pid, msg);
+            RT.with(|rt| {
+                let mut slot = rt.plugin_panic.borrow_mut();
+                if slot.is_none() {
+                    *slot = Some(h);
+                }
+            });
+        }
+        drop(f);
+        return;
+    }
 
     let orphan = RT.with(|rt| match rt.effects.borrow_mut().get_mut(id) {
         Some(slot) => {
@@ -159,7 +255,14 @@ pub struct Effect(EffectId);
 impl Effect {
     /// Creates the effect and runs `f` immediately, recording the signals it reads.
     pub fn new(f: impl FnMut() + 'static) -> Self {
-        let id = RT.with(|rt| rt.effects.borrow_mut().insert(EffectSlot::new(Box::new(f))));
+        let id = RT.with(|rt| rt.effects.borrow_mut().insert(EffectSlot::new(Box::new(f), None)));
+        run_effect(id);
+        Effect(id)
+    }
+
+    /// Creates an effect owned by `plugin`: panics inside `f` are caught and forwarded to [`set_plugin_panic_handler`] instead of aborting the host.
+    pub fn new_in_plugin(plugin: PluginId, f: impl FnMut() + 'static) -> Self {
+        let id = RT.with(|rt| rt.effects.borrow_mut().insert(EffectSlot::new(Box::new(f), Some(plugin))));
         run_effect(id);
         Effect(id)
     }
@@ -172,7 +275,7 @@ impl Effect {
 
 impl Drop for Effect {
     fn drop(&mut self) {
-        let slot = RT.with(|rt| rt.effects.borrow_mut().remove(self.0));
+        let slot = RT.try_with(|rt| rt.effects.borrow_mut().remove(self.0)).ok().flatten();
         drop(slot);
     }
 }
@@ -194,7 +297,7 @@ impl Tracker {
     pub fn new() -> Self {
         let dirty = Rc::new(Cell::new(true));
         let flag = dirty.clone();
-        let id = RT.with(|rt| rt.effects.borrow_mut().insert(EffectSlot::new(Box::new(move || flag.set(true)))));
+        let id = RT.with(|rt| rt.effects.borrow_mut().insert(EffectSlot::new(Box::new(move || flag.set(true)), None)));
         Tracker { id, dirty }
     }
 
@@ -226,7 +329,7 @@ impl Default for Tracker {
 
 impl Drop for Tracker {
     fn drop(&mut self) {
-        let slot = RT.with(|rt| rt.effects.borrow_mut().remove(self.id));
+        let slot = RT.try_with(|rt| rt.effects.borrow_mut().remove(self.id)).ok().flatten();
         drop(slot);
     }
 }
@@ -237,12 +340,20 @@ struct SignalInner<T> {
     height: Cell<u32>,
 }
 
-/// Observable shared value. Clones share the same value; reading inside an [`Effect`] subscribes it.
-pub struct Signal<T>(Rc<SignalInner<T>>);
+enum SignalKind<T> {
+    Static(Rc<T>),
+    Reactive(Rc<SignalInner<T>>),
+}
+
+/// Observable shared value. Clones share the same value; reading inside an [`Effect`] subscribes it unless created with [`Signal::constant`].
+pub struct Signal<T>(SignalKind<T>);
 
 impl<T> Clone for Signal<T> {
     fn clone(&self) -> Self {
-        Signal(self.0.clone())
+        match &self.0 {
+            SignalKind::Static(v) => Signal(SignalKind::Static(v.clone())),
+            SignalKind::Reactive(inner) => Signal(SignalKind::Reactive(inner.clone())),
+        }
     }
 }
 
@@ -254,27 +365,41 @@ impl<T: Default + 'static> Default for Signal<T> {
 
 impl<T: fmt::Debug> fmt::Debug for Signal<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("Signal").field(&*self.0.value.borrow()).finish()
+        match &self.0 {
+            SignalKind::Static(v) => f.debug_tuple("Signal::Static").field(&**v).finish(),
+            SignalKind::Reactive(inner) => f.debug_tuple("Signal").field(&*inner.value.borrow()).finish(),
+        }
     }
 }
 
 impl<T: 'static> Signal<T> {
-    /// Creates a signal holding `value`.
+    /// Creates a reactive signal holding `value`.
     pub fn new(value: T) -> Self {
-        Signal(Rc::new(SignalInner {
+        Signal(SignalKind::Reactive(Rc::new(SignalInner {
             value: RefCell::new(value),
             subscribers: RefCell::new(Vec::new()),
             height: Cell::new(0),
-        }))
+        })))
+    }
+
+    /// Creates a constant signal holding `value` that never allocates a subscriber list or tracks reads.
+    pub fn constant(value: T) -> Self {
+        Signal(SignalKind::Static(Rc::new(value)))
+    }
+
+    /// Whether this signal was created with [`Signal::constant`] and never changes.
+    pub fn is_static(&self) -> bool {
+        matches!(self.0, SignalKind::Static(_))
     }
 
     fn track(&self) {
+        let SignalKind::Reactive(inner) = &self.0 else { return };
         if let Some(id) = RT.with(|rt| rt.observer.get()) {
-            let mut subs = self.0.subscribers.borrow_mut();
+            let mut subs = inner.subscribers.borrow_mut();
             if !subs.contains(&id) {
                 subs.push(id);
             }
-            let height = self.0.height.get() + 1;
+            let height = inner.height.get() + 1;
             RT.with(|rt| {
                 if let Some(slot) = rt.effects.borrow_mut().get_mut(id) {
                     slot.height = slot.height.max(height);
@@ -284,15 +409,17 @@ impl<T: 'static> Signal<T> {
     }
 
     fn raise_height(&self) {
+        let SignalKind::Reactive(inner) = &self.0 else { return };
         let height = height_of(RT.with(|rt| rt.running.get()));
-        self.0.height.set(self.0.height.get().max(height));
+        inner.height.set(inner.height.get().max(height));
     }
 
     fn notify(&self) {
+        let SignalKind::Reactive(inner) = &self.0 else { return };
         RT.with(|rt| rt.epoch.set(rt.epoch.get() + 1));
         self.raise_height();
-        let subs = std::mem::take(&mut *self.0.subscribers.borrow_mut());
-        let height = self.0.height.get() + 1;
+        let subs = std::mem::take(&mut *inner.subscribers.borrow_mut());
+        let height = inner.height.get() + 1;
         for id in subs {
             enqueue(id, height);
         }
@@ -301,23 +428,38 @@ impl<T: 'static> Signal<T> {
 
     /// Reads the value by reference and tracks the read.
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
-        self.track();
-        f(&self.0.value.borrow())
+        match &self.0 {
+            SignalKind::Static(v) => f(v),
+            SignalKind::Reactive(inner) => {
+                self.track();
+                f(&inner.value.borrow())
+            }
+        }
     }
 
     /// Reads the value by reference without tracking.
     pub fn with_untracked<R>(&self, f: impl FnOnce(&T) -> R) -> R {
-        f(&self.0.value.borrow())
+        match &self.0 {
+            SignalKind::Static(v) => f(v),
+            SignalKind::Reactive(inner) => f(&inner.value.borrow()),
+        }
     }
 
     /// Like [`Signal::with_untracked`] but returns `None` instead of panicking when the value is being written.
     pub fn try_with_untracked<R>(&self, f: impl FnOnce(&T) -> R) -> Option<R> {
-        self.0.value.try_borrow().ok().map(|value| f(&value))
+        match &self.0 {
+            SignalKind::Static(v) => Some(f(v)),
+            SignalKind::Reactive(inner) => inner.value.try_borrow().ok().map(|value| f(&value)),
+        }
     }
 
-    /// Edits the value in place and notifies subscribers. Ignored (and logged) when the value is already borrowed.
+    /// Edits the value in place and notifies subscribers. Ignored (and logged) when the value is already borrowed or constant.
     pub fn update(&self, f: impl FnOnce(&mut T)) {
-        match self.0.value.try_borrow_mut() {
+        let SignalKind::Reactive(inner) = &self.0 else {
+            tracing::warn!("Signal::update ignored on a constant signal");
+            return;
+        };
+        match inner.value.try_borrow_mut() {
             Ok(mut value) => f(&mut value),
             Err(_) => {
                 tracing::error!("Signal::update ignored: the signal is already borrowed");
@@ -329,7 +471,11 @@ impl<T: 'static> Signal<T> {
 
     /// Replaces the value and notifies subscribers even when it is equal to the old one.
     pub fn set_forced(&self, value: T) {
-        match self.0.value.try_borrow_mut() {
+        let SignalKind::Reactive(inner) = &self.0 else {
+            tracing::warn!("Signal::set_forced ignored on a constant signal");
+            return;
+        };
+        match inner.value.try_borrow_mut() {
             Ok(mut slot) => *slot = value,
             Err(_) => {
                 tracing::error!("Signal write ignored: the signal is already borrowed");
@@ -341,7 +487,11 @@ impl<T: 'static> Signal<T> {
 
     /// Whether both handles share the same value.
     pub fn ptr_eq(&self, other: &Signal<T>) -> bool {
-        Rc::ptr_eq(&self.0, &other.0)
+        match (&self.0, &other.0) {
+            (SignalKind::Static(a), SignalKind::Static(b)) => Rc::ptr_eq(a, b),
+            (SignalKind::Reactive(a), SignalKind::Reactive(b)) => Rc::ptr_eq(a, b),
+            _ => false,
+        }
     }
 }
 
@@ -365,7 +515,11 @@ impl<T: Clone + 'static> Signal<T> {
 impl<T: PartialEq + 'static> Signal<T> {
     /// Replaces the value and notifies subscribers only when it differs from the current one.
     pub fn set(&self, value: T) {
-        if self.0.value.try_borrow().is_ok_and(|current| *current == value) {
+        let SignalKind::Reactive(inner) = &self.0 else {
+            tracing::warn!("Signal::set ignored on a constant signal");
+            return;
+        };
+        if inner.value.try_borrow().is_ok_and(|current| *current == value) {
             return;
         }
         self.set_forced(value);
@@ -413,14 +567,36 @@ impl<T: Clone + 'static> Memo<T> {
     }
 }
 
-/// A bag that owns effects and other values so they all drop together.
+/// A bag that owns effects and other values so they all drop together, optionally tagged with a [`PluginId`].
 #[derive(Default)]
-pub struct Scope(Vec<Box<dyn std::any::Any>>);
+pub struct Scope {
+    items: Vec<Box<dyn std::any::Any>>,
+    plugin: Option<PluginId>,
+}
 
 impl Scope {
+    /// Creates a scope owned by `plugin` so effects registered through [`Scope::effect`] are panic-contained.
+    pub fn for_plugin(plugin: PluginId) -> Self {
+        Scope { items: Vec::new(), plugin: Some(plugin) }
+    }
+
+    /// Returns the owning [`PluginId`], if this scope belongs to a plugin.
+    pub fn plugin_id(&self) -> Option<PluginId> {
+        self.plugin
+    }
+
     /// Stores a value (typically an [`Effect`]) until the scope drops.
     pub fn add(&mut self, value: impl std::any::Any) {
-        self.0.push(Box::new(value));
+        self.items.push(Box::new(value));
+    }
+
+    /// Creates an effect owned by this scope (panic-contained when [`Scope::plugin_id`] is `Some`).
+    pub fn effect(&mut self, f: impl FnMut() + 'static) {
+        let eff = match self.plugin {
+            Some(pid) => Effect::new_in_plugin(pid, f),
+            None => Effect::new(f),
+        };
+        self.add(eff);
     }
 
     /// Creates a memo from `f`, keeps its effect in the scope and returns the signal.
@@ -657,5 +833,19 @@ mod tests {
         });
         assert_eq!(seen.get(), None);
         assert_eq!(a.try_get_untracked(), Some(3));
+    }
+
+    #[test]
+    fn constant_signal_does_not_track_or_mutate() {
+        let c = Signal::constant(42);
+        assert!(c.is_static());
+        assert!(!Signal::new(42).is_static());
+        let tracker = Tracker::new();
+        let val = tracker.track(|| c.get());
+        assert_eq!(val, 42);
+        assert!(!tracker.is_dirty());
+        c.set(99);
+        assert_eq!(c.get_untracked(), 42);
+        assert!(!tracker.is_dirty());
     }
 }

@@ -13,6 +13,16 @@ use wayland_client::protocol::{wl_output, wl_surface};
 use crate::app::{State, SurfaceId};
 use crate::scale::{ScaleObjects, buffer_size};
 
+/// Frame presentation strategy for Wayland surfaces.
+///
+/// wgpu 30 presents through Vulkan WSI without `wl_surface::damage_buffer` or `VK_KHR_incremental_present`, so Acanthus uses full surface commits paired with exact `wl_surface::set_opaque_region` hints so the compositor skips blending behind opaque areas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PresentPolicy {
+    /// Commit the full swapchain image and advertise opaque regions to the compositor.
+    #[default]
+    FullCommit,
+}
+
 /// Placement and behaviour of a layer-shell surface.
 #[derive(Debug, Clone)]
 pub struct LayerConfig {
@@ -141,6 +151,7 @@ pub(crate) struct SurfaceWindow {
     pub dirty: bool,
     pub lost: bool,
     pub applied_region: Option<Vec<Rect>>,
+    pub applied_opaque: Option<Vec<Rect>>,
     pub applied_keyboard: Option<bool>,
     pub applied_raised: Option<bool>,
     pub applied_geometry: Option<acanthus_scene::LayerGeometry>,

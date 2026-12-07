@@ -5,6 +5,7 @@ mod complete;
 mod grammar;
 mod host;
 mod lsp;
+mod plugin;
 
 use acanthus_app::Actions;
 use acanthus_app::testing::{Headless, Script};
@@ -32,13 +33,18 @@ const USAGE: &str = "usage:
   acanthus reload [--pid PID | -n NAME]       reload a running instance over IPC
   acanthus log [--pid PID | -n NAME] [--lines N]
                                               print the log file of a running instance
+  acanthus report [--pid PID | -n NAME] [--duration SECS] [--output FILE]
+                                              collect a sanitised Markdown performance report
   acanthus ipc show|call|prop [--pid PID | -n NAME] ...
                                               inspect or invoke IPC on a running instance
+  acanthus plugin list|info|enable|disable [NAME]
+                                              inspect or toggle installed native plugins
   acanthus grammar vim|textmate|tree-sitter|tree-sitter-highlights
                                               print an editor grammar or queries generated from the registry
   acanthus complete FILE LINE COLUMN          list components or props that fit at a position
   acanthus lsp [--global NAME]...             run the ACN language server over stdio
   acanthus docs [TOPIC]                       print a guide of this version (no topic lists them)
+  acanthus --version                          print version and distributor
 ";
 
 const GUIDES: [(&str, &str); 3] = [
@@ -72,6 +78,10 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         Some("run") => run_host(rest),
         Some("shot") => shot(rest, out, err),
         Some("docs") => docs(rest, out),
+        Some("--version" | "-V" | "version") => {
+            let _ = writeln!(out, "{}", acanthus_app::version_string());
+            Ok(0)
+        }
         Some("complete") => complete::run(rest, out),
         Some("lsp") => lsp::run(rest),
         Some("grammar") => grammar::run(rest, out),
@@ -88,7 +98,9 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         Some("kill") => runtime_dir().and_then(|dir| host::kill_command(&dir, rest, out)),
         Some("reload") => runtime_dir().and_then(|dir| host::reload_command(&dir, rest, out)),
         Some("log") => runtime_dir().and_then(|dir| host::log_command(&dir, rest, out)),
+        Some("report") => runtime_dir().and_then(|dir| host::report_command(&dir, rest, out)),
         Some("ipc") => runtime_dir().and_then(|dir| host::ipc_command(&dir, rest, out)),
+        Some("plugin") => config_home().and_then(|cfg| state_home().and_then(|st| plugin::run(&cfg, &st, rest, out))),
         _ => Err(String::new()),
     };
     match code {
@@ -108,6 +120,13 @@ fn config_home() -> Result<std::path::PathBuf, String> {
     var("XDG_CONFIG_HOME")
         .or_else(|| var("HOME").map(|home| home.join(".config")))
         .ok_or_else(|| "neither XDG_CONFIG_HOME nor HOME is set".to_owned())
+}
+
+fn state_home() -> Result<std::path::PathBuf, String> {
+    let var = |name| std::env::var_os(name).filter(|v| !v.is_empty()).map(std::path::PathBuf::from);
+    var("XDG_STATE_HOME")
+        .or_else(|| var("HOME").map(|home| home.join(".local/state")))
+        .ok_or_else(|| "neither XDG_STATE_HOME nor HOME is set".to_owned())
 }
 
 fn runtime_dir() -> Result<std::path::PathBuf, String> {

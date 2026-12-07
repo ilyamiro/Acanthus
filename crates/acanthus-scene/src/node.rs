@@ -47,7 +47,7 @@ macro_rules! value_into_signal {
     ($($t:ty),*) => {$(
         impl IntoSignal<$t> for $t {
             fn into_signal(self) -> Signal<$t> {
-                Signal::new(self)
+                Signal::constant(self)
             }
         }
     )*};
@@ -80,31 +80,31 @@ value_into_signal!(
 
 impl IntoSignal<Option<Vec2>> for Vec2 {
     fn into_signal(self) -> Signal<Option<Vec2>> {
-        Signal::new(Some(self))
+        Signal::constant(Some(self))
     }
 }
 
 impl IntoSignal<Option<f32>> for f32 {
     fn into_signal(self) -> Signal<Option<f32>> {
-        Signal::new(Some(self))
+        Signal::constant(Some(self))
     }
 }
 
 impl IntoSignal<String> for &str {
     fn into_signal(self) -> Signal<String> {
-        Signal::new(self.to_owned())
+        Signal::constant(self.to_owned())
     }
 }
 
 impl IntoSignal<LayerEffect> for LayerEffect {
     fn into_signal(self) -> Signal<LayerEffect> {
-        Signal::new(self)
+        Signal::constant(self)
     }
 }
 
 impl IntoSignal<Option<Gradient>> for Gradient {
     fn into_signal(self) -> Signal<Option<Gradient>> {
-        Signal::new(Some(self))
+        Signal::constant(Some(self))
     }
 }
 
@@ -414,6 +414,8 @@ pub(crate) type PointerHandler = Box<dyn FnMut(PointerEvent)>;
 
 pub(crate) type LinkHandler = Box<dyn FnMut(&str)>;
 
+pub(crate) type ImeHandler = Box<dyn FnMut(crate::text_input::ImeEvent) -> bool>;
+
 /// A node of the scene tree under construction: its kind, geometry, appearance, layout and input properties. Built with chained methods and added with [`Scene::add`](crate::Scene::add).
 pub struct Node {
     pub(crate) parent: Option<NodeId>,
@@ -477,6 +479,7 @@ pub struct Node {
     /// True while the node has active focus.
     pub active_focus: Signal<bool>,
     pub(crate) key: Option<KeyHandler>,
+    pub(crate) ime: Option<ImeHandler>,
     pub(crate) pointer: Option<PointerHandler>,
     pub(crate) link: Option<LinkHandler>,
     pub(crate) drop: Option<crate::drag::DropArea>,
@@ -494,31 +497,32 @@ impl Node {
             y: Signal::new(0.0),
             width: None,
             height: None,
-            opacity: Signal::new(1.0),
+            opacity: Signal::constant(1.0),
             visible: Signal::new(true),
-            clip: Signal::new(false),
+            clip: Signal::constant(false),
             smooth: false,
-            layer: Signal::new(false),
+            layer: Signal::constant(false),
             laid_out_hidden: false,
-            layer_effect: Signal::new(LayerEffect::default()),
-            z: Signal::new(0.0),
-            scale: Signal::new(1.0),
-            rotation: Signal::new(0.0),
-            transform_origin: Signal::new(TransformOrigin::Center),
-            anchors: Signal::new(Anchors::default()),
-            layout: Signal::new(Layout::Free),
-            constraints: Signal::new(Constraints::default()),
+            layer_effect: Signal::constant(LayerEffect::default()),
+            z: Signal::constant(0.0),
+            scale: Signal::constant(1.0),
+            rotation: Signal::constant(0.0),
+            transform_origin: Signal::constant(TransformOrigin::Center),
+            anchors: Signal::constant(Anchors::default()),
+            layout: Signal::constant(Layout::Free),
+            constraints: Signal::constant(Constraints::default()),
             implicit_size: Signal::new(Vec2::ZERO),
             bounds: Signal::new(Rect::default()),
-            align: Signal::new(Align::Center),
-            fill_width: Signal::new(false),
-            fill_height: Signal::new(false),
+            align: Signal::constant(Align::Center),
+            fill_width: Signal::constant(false),
+            fill_height: Signal::constant(false),
             mouse: None,
             flick: None,
             cursor: None,
             focusable: false,
             active_focus: Signal::new(false),
             key: None,
+            ime: None,
             pointer: None,
             link: None,
             drop: None,
@@ -535,12 +539,12 @@ impl Node {
     /// A rectangle node, white by default.
     pub fn rect() -> Self {
         Node::with_kind(Kind::Rect(RectStyle {
-            color: Signal::new(Color::WHITE),
-            gradient: Signal::new(None),
-            radius: Signal::new(0.0),
-            corner_radii: Signal::new(None),
-            border_width: Signal::new(0.0),
-            border_color: Signal::new(Color::TRANSPARENT),
+            color: Signal::constant(Color::WHITE),
+            gradient: Signal::constant(None),
+            radius: Signal::constant(0.0),
+            corner_radii: Signal::constant(None),
+            border_width: Signal::constant(0.0),
+            border_color: Signal::constant(Color::TRANSPARENT),
         }))
     }
 
@@ -548,22 +552,22 @@ impl Node {
     pub fn text(text: impl IntoSignal<String>) -> Self {
         Node::with_kind(Kind::Text(TextStyle {
             text: text.into_signal(),
-            color: Signal::new(Color::BLACK),
-            size: Signal::new(14.0),
-            weight: Signal::new(400),
+            color: Signal::constant(Color::BLACK),
+            size: Signal::constant(14.0),
+            weight: Signal::constant(400),
             axes: 0,
             styled: false,
-            family: Signal::new(String::new()),
-            h_align: Signal::new(HAlign::Left),
+            family: Signal::constant(String::new()),
+            h_align: Signal::constant(HAlign::Left),
             h_align_explicit: false,
-            v_align: Signal::new(VAlign::Top),
-            elide: Signal::new(Elide::None),
-            wrap: Signal::new(WrapMode::NoWrap),
-            max_lines: Signal::new(0),
-            line_height: Signal::new(None),
-            letter_spacing: Signal::new(0.0),
-            capitalization: Signal::new(Capitalization::MixedCase),
-            link_color: Signal::new(Color::hex(0x0000ff)),
+            v_align: Signal::constant(VAlign::Top),
+            elide: Signal::constant(Elide::None),
+            wrap: Signal::constant(WrapMode::NoWrap),
+            max_lines: Signal::constant(0),
+            line_height: Signal::constant(None),
+            letter_spacing: Signal::constant(0.0),
+            capitalization: Signal::constant(Capitalization::MixedCase),
+            link_color: Signal::constant(Color::hex(0x0000ff)),
         }))
     }
 
@@ -571,11 +575,11 @@ impl Node {
     pub fn image(source: impl IntoSignal<String>) -> Self {
         Node::with_kind(Kind::Image(ImageStyle {
             source: source.into_signal(),
-            fill_mode: Signal::new(FillMode::Stretch),
-            source_size: Signal::new(None),
+            fill_mode: Signal::constant(FillMode::Stretch),
+            source_size: Signal::constant(None),
             status: Signal::new(ImageStatus::Null),
-            animated: Signal::new(false),
-            mipmap: Signal::new(false),
+            animated: Signal::constant(false),
+            mipmap: Signal::constant(false),
             canvas: None,
         }))
     }
@@ -602,7 +606,7 @@ impl Node {
         Node::with_kind(Kind::Shader(ShaderStyle {
             effect,
             params: params.into_signal(),
-            data: Signal::new(ShaderData::default()),
+            data: Signal::constant(ShaderData::default()),
             sources: [None; 2],
         }))
     }
@@ -773,8 +777,14 @@ impl Node {
         self.bounds.clone()
     }
 
-    fn constrain(self, f: impl FnOnce(&mut Constraints)) -> Self {
-        self.constraints.update(f);
+    fn constrain(mut self, f: impl FnOnce(&mut Constraints)) -> Self {
+        if self.constraints.is_static() {
+            let mut next = self.constraints.get_untracked();
+            f(&mut next);
+            self.constraints = Signal::constant(next);
+        } else {
+            self.constraints.update(f);
+        }
         self
     }
 
@@ -881,6 +891,12 @@ impl Node {
     /// Sets the key handler; it returns true when it consumed the event.
     pub fn on_key(mut self, f: impl FnMut(&KeyEvent) -> bool + 'static) -> Self {
         self.key = Some(Box::new(f));
+        self
+    }
+
+    /// Sets the input-method (IME) handler; it returns true when it consumed the event.
+    pub fn on_ime(mut self, f: impl FnMut(crate::text_input::ImeEvent) -> bool + 'static) -> Self {
+        self.ime = Some(Box::new(f));
         self
     }
 

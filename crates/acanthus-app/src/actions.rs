@@ -9,8 +9,11 @@ use crate::popup::Popup;
 /// What a command asks a popup to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verb {
+    /// Toggle between open and closed.
     Toggle,
+    /// Open the target.
     Open,
+    /// Close the target.
     Close,
 }
 
