@@ -29,12 +29,13 @@ fn words() -> Words {
 }
 
 pub(crate) fn run(args: &[String], out: &mut dyn Write) -> Result<i32, String> {
-    let [format] = args else { return Err("grammar takes one format: vim or textmate".into()) };
+    let [format] = args else { return Err("grammar takes one format: vim, textmate or tree-sitter".into()) };
     let w = words();
     let text = match format.as_str() {
         "vim" => vim(&w),
         "textmate" => textmate(&w),
-        other => return Err(format!("unknown format `{other}`, use vim or textmate")),
+        "tree-sitter" => tree_sitter(&w),
+        other => return Err(format!("unknown format `{other}`, use vim, textmate or tree-sitter")),
     };
     let _ = write!(out, "{text}");
     Ok(0)
@@ -89,6 +90,72 @@ fn textmate(w: &Words) -> String {
     )
 }
 
+fn tree_sitter(w: &Words) -> String {
+    let quoted = |v: &[String]| v.iter().map(|s| format!("'{s}'")).collect::<Vec<_>>().join(", ");
+    format!(
+        "module.exports = grammar({{\n\
+         \x20 name: 'acn',\n\
+         \x20 extras: $ => [/\\s/, $.comment],\n\
+         \x20 word: $ => $.identifier,\n\
+         \x20 rules: {{\n\
+         \x20   source_file: $ => seq(optional($.version_header), $.component),\n\
+         \x20   version_header: $ => seq('acn', $.number),\n\
+         \x20   component: $ => seq(field('name', $.component_name), '{{', repeat(seq($.member, optional(';'))), '}}'),\n\
+         \x20   component_name: $ => choice($.known_component, /[A-Z][A-Za-z0-9_]*/),\n\
+         \x20   known_component: _ => choice({}),\n\
+         \x20   known_function: _ => choice({}),\n\
+         \x20   member: $ => choice($.id_binding, $.property_declaration, $.behavior, $.handler, $.property_binding, $.component),\n\
+         \x20   id_binding: $ => seq('id', ':', field('name', $.identifier)),\n\
+         \x20   property_declaration: $ => seq('property', field('name', $.identifier), ':', field('value', $._expression)),\n\
+         \x20   behavior: $ => seq('Behavior', 'on', field('property', $.identifier), '{{', $.component, '}}'),\n\
+         \x20   handler: $ => seq(field('name', $.handler_name), ':', field('value', $._expression)),\n\
+         \x20   property_binding: $ => seq(field('name', $.identifier), ':', field('value', $._expression)),\n\
+         \x20   _expression: $ => choice(\n\
+         \x20     $.ternary_expression,\n\
+         \x20     $.binary_expression,\n\
+         \x20     $.unary_expression,\n\
+         \x20     $.call_expression,\n\
+         \x20     $.index_expression,\n\
+         \x20     $.member_expression,\n\
+         \x20     $.list,\n\
+         \x20     $.parenthesized_expression,\n\
+         \x20     $.number,\n\
+         \x20     $.string,\n\
+         \x20     $.color,\n\
+         \x20     $.boolean,\n\
+         \x20     $.null,\n\
+         \x20     $.identifier\n\
+         \x20   ),\n\
+         \x20   ternary_expression: $ => prec.right(1, seq($._expression, '?', $._expression, ':', $._expression)),\n\
+         \x20   binary_expression: $ => choice(\n\
+         \x20     prec.left(2, seq($._expression, '||', $._expression)),\n\
+         \x20     prec.left(3, seq($._expression, '&&', $._expression)),\n\
+         \x20     prec.left(4, seq($._expression, choice('==', '!='), $._expression)),\n\
+         \x20     prec.left(5, seq($._expression, choice('<', '<=', '>', '>='), $._expression)),\n\
+         \x20     prec.left(6, seq($._expression, choice('+', '-'), $._expression)),\n\
+         \x20     prec.left(7, seq($._expression, choice('*', '/', '%'), $._expression))\n\
+         \x20   ),\n\
+         \x20   unary_expression: $ => prec(8, seq(choice('-', '!'), $._expression)),\n\
+         \x20   call_expression: $ => prec(9, seq(field('function', choice($.known_function, $.identifier)), '(', optional(seq($._expression, repeat(seq(',', $._expression)), optional(','))), ')')),\n\
+         \x20   index_expression: $ => prec(9, seq($._expression, '[', $._expression, ']')),\n\
+         \x20   member_expression: $ => prec.left(9, seq($._expression, '.', field('property', $.identifier))),\n\
+         \x20   list: $ => seq('[', optional(seq($._expression, repeat(seq(',', $._expression)), optional(','))), ']'),\n\
+         \x20   parenthesized_expression: $ => seq('(', $._expression, ')'),\n\
+         \x20   handler_name: _ => /on_[A-Za-z0-9_]+/,\n\
+         \x20   identifier: _ => /[a-z_][A-Za-z0-9_]*/,\n\
+         \x20   number: _ => /(\\d+(\\.\\d+)?|\\.\\d+)([eE][+-]?\\d+)?/,\n\
+         \x20   color: _ => /#[0-9a-fA-F]{{3,8}}/,\n\
+         \x20   boolean: _ => choice('true', 'false'),\n\
+         \x20   null: _ => 'null',\n\
+         \x20   string: _ => seq('\"', repeat(choice(/[^\"\\\\\\n]+/, /\\\\([\"\\\\nt]|u\\{{[0-9a-fA-F]+\\}})/)), '\"'),\n\
+         \x20   comment: _ => token(choice(seq('/', '/', /.*/), seq('/', '*', /[^*]*\\*+([^/*][^*]*\\*+)*/, '/')))\n\
+         \x20 }}\n\
+         }});\n",
+        quoted(&w.components),
+        quoted(&w.functions)
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,9 +165,22 @@ mod tests {
         let w = words();
         assert!(w.components.contains(&"Slider".to_string()) && w.components.contains(&"Repeater".to_string()));
         assert!(w.props.contains(&"value".to_string()) && !w.props.iter().any(|p| p.starts_with("on_")));
-        for text in [vim(&w), textmate(&w)] {
+        for text in [vim(&w), textmate(&w), tree_sitter(&w)] {
             assert!(text.contains("Slider") && text.contains("fmt_time") && text.contains("Behavior"));
         }
+    }
+
+    #[test]
+    fn tree_sitter_output_defines_acn_rules_and_precedence() {
+        let mut out = Vec::new();
+        assert_eq!(run(&["tree-sitter".into()], &mut out).unwrap(), 0);
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("name: 'acn'"));
+        assert!(text.contains("version_header:"));
+        assert!(text.contains("ternary_expression:"));
+        assert!(text.contains("binary_expression:"));
+        assert!(text.contains("known_component:"));
+        assert!(text.contains("known_function:"));
     }
 
     #[test]

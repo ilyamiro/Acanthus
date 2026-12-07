@@ -28,7 +28,7 @@ const USAGE: &str = "usage:
   acanthus where [NAME|DIR|FILE]              print the configuration file a name resolves to
   acanthus list                               show running instances
   acanthus kill --pid PID | -n NAME           stop running instances
-  acanthus grammar vim|textmate               print an editor highlighter generated from the component registry
+  acanthus grammar vim|textmate|tree-sitter   print an editor grammar generated from the component registry
   acanthus complete FILE LINE COLUMN          list components or props that fit at a position
   acanthus docs [TOPIC]                       print a guide of this version (no topic lists them)
 ";
