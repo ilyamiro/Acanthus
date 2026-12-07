@@ -9,3 +9,7 @@ license.workspace = true
 slotmap.workspace = true
 tracing.workspace = true
 glam.workspace = true
+
+[[bench]]
+name = "reactive_bench"
+harness = false

@@ -1,10 +1,11 @@
 mod api;
+mod baseline;
 mod new_module;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: cargo xtask new-module <name> [--dir <parent directory>] | cargo xtask api [--check]";
+const USAGE: &str = "usage: cargo xtask new-module <name> [--dir <parent directory>] | cargo xtask api [--check] | cargo xtask baseline";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -34,6 +35,10 @@ fn run(args: &[String]) -> Result<String, String> {
                 Some(_) => return Err(USAGE.to_string()),
             };
             api::run(&std::env::current_dir().map_err(|e| e.to_string())?, check)
+        }
+        Some("baseline") => {
+            let root = std::env::current_dir().map_err(|e| e.to_string())?;
+            Ok(baseline::report(&root))
         }
         _ => Err(USAGE.to_string()),
     }
