@@ -4,7 +4,7 @@
 //! [`Registry`] resolves names, fills defaults and rejects unknown or mistyped props with a suggestion
 //! before `build` runs, so a typo never reaches the scene as a silent fallback.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::rc::Rc;
 
@@ -276,9 +276,15 @@ impl PropSpec {
 /// The validated props of one component instance: every declared prop is present with its declared type.
 pub struct Props {
     values: HashMap<&'static str, Prop>,
+    given: HashSet<&'static str>,
 }
 
 impl Props {
+    /// Whether `name` was supplied explicitly by the caller rather than filled from its default.
+    pub fn is_given(&self, name: &str) -> bool {
+        self.given.contains(name)
+    }
+
     fn get(&self, name: &str) -> &Prop {
         self.values.get(name).unwrap_or_else(|| panic!("prop `{name}` is not declared by the component"))
     }
@@ -575,7 +581,7 @@ fn edit_distance(a: &str, b: &str) -> usize {
 }
 
 /// Components by name.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Registry {
     components: HashMap<&'static str, Rc<dyn Component>>,
     colors: Option<ColorSource>,
@@ -632,6 +638,7 @@ impl Registry {
         })?;
         let specs = component.props();
         let mut values: HashMap<&'static str, Prop> = HashMap::new();
+        let mut explicit: HashSet<&'static str> = HashSet::new();
         for (prop_name, value) in given {
             let Some(spec) = specs.iter().find(|spec| spec.name == prop_name) else {
                 return Err(BuildError::UnknownProp {
@@ -651,6 +658,7 @@ impl Registry {
             if values.insert(spec.name, value).is_some() {
                 return Err(BuildError::Duplicate { component: component.name(), name: spec.name });
             }
+            explicit.insert(spec.name);
         }
         for spec in specs {
             if !values.contains_key(spec.name) {
@@ -670,7 +678,7 @@ impl Registry {
                 values.insert(spec.name, default());
             }
         }
-        Ok((component, Props { values }))
+        Ok((component, Props { values, given: explicit }))
     }
 
     /// Resolves the props and builds the component `name` under `parent`.

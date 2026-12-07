@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use acanthus_app::{Actions, Verb};
+use acanthus_runtime::I18n;
 
 use crate::{Functions, Value};
 
@@ -19,6 +20,23 @@ pub fn bind_actions(functions: &mut Functions, actions: &Rc<Actions>) {
         };
         actions.dispatch(&text(0)?, &text(1)?, &text(2)?);
         Ok(Value::Null)
+    });
+}
+
+/// Registers `t(key)` in `functions`, resolving dotted keys through `i18n` reactively so language
+/// changes update every bound text. When `i18n` has loaded its catalogue, a literal unknown key is
+/// rejected at compile time.
+pub fn bind_i18n(functions: &mut Functions, i18n: &I18n) {
+    let check = i18n.clone();
+    functions.check_literal("t", move |key| {
+        (check.ready().get_untracked() && check.translate(key).is_none())
+            .then(|| format!("unknown translation key `{key}`"))
+    });
+    let lookup = i18n.clone();
+    functions.register("t", 1..=1, move |args| match args.first() {
+        Some(Value::Text(key)) => Ok(Value::Text(lookup.t(key))),
+        Some(other) => Err(format!("expected text, found {}", other.type_name())),
+        None => Err("t expects one key".to_owned()),
     });
 }
 
@@ -58,5 +76,21 @@ mod tests {
         assert_eq!(bad.len(), 1);
         assert!(bad[0].message.contains("no action named `panle`"), "{}", bad[0].message);
         assert!(Expr::parse("action(\"close\", \"panel\")").unwrap().check(&Env, &f).is_empty());
+    }
+
+    #[test]
+    fn i18n_binding_checks_literal_keys_and_tracks_language_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("en.json"), r#"{"ui":{"save":"Save"}}"#).unwrap();
+        std::fs::write(dir.path().join("fr.json"), r#"{"ui":{"save":"Enregistrer"}}"#).unwrap();
+        let i18n = I18n::new(dir.path(), "en");
+        let mut f = Functions::standard();
+        bind_i18n(&mut f, &i18n);
+        assert_eq!(Expr::parse("t(\"ui.save\")").unwrap().eval(&Env, &f).unwrap(), Value::Text("Save".into()));
+        i18n.set_language("fr");
+        assert_eq!(Expr::parse("t(\"ui.save\")").unwrap().eval(&Env, &f).unwrap(), Value::Text("Enregistrer".into()));
+        let bad = Expr::parse("t(\"ui.missing\")").unwrap().check(&Env, &f);
+        assert_eq!(bad.len(), 1);
+        assert!(bad[0].message.contains("unknown translation key `ui.missing`"), "{}", bad[0].message);
     }
 }

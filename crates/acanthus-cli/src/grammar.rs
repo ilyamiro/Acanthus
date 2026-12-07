@@ -29,13 +29,18 @@ fn words() -> Words {
 }
 
 pub(crate) fn run(args: &[String], out: &mut dyn Write) -> Result<i32, String> {
-    let [format] = args else { return Err("grammar takes one format: vim, textmate or tree-sitter".into()) };
+    let [format] = args else {
+        return Err("grammar takes one format: vim, textmate, tree-sitter or tree-sitter-highlights".into());
+    };
     let w = words();
     let text = match format.as_str() {
         "vim" => vim(&w),
         "textmate" => textmate(&w),
         "tree-sitter" => tree_sitter(&w),
-        other => return Err(format!("unknown format `{other}`, use vim, textmate or tree-sitter")),
+        "tree-sitter-highlights" => tree_sitter_highlights().to_owned(),
+        other => {
+            return Err(format!("unknown format `{other}`, use vim, textmate, tree-sitter or tree-sitter-highlights"));
+        }
     };
     let _ = write!(out, "{text}");
     Ok(0)
@@ -156,6 +161,29 @@ fn tree_sitter(w: &Words) -> String {
     )
 }
 
+fn tree_sitter_highlights() -> &'static str {
+    "[\"acn\" \"id\" \"property\" \"Behavior\" \"on\"] @keyword\n\
+     (boolean) @constant.builtin\n\
+     (null) @constant.builtin\n\
+     (known_component) @type.builtin\n\
+     (component_name) @type\n\
+     (known_function) @function.builtin\n\
+     (call_expression function: (identifier) @function)\n\
+     (handler_name) @function.method\n\
+     (id_binding name: (identifier) @variable.special)\n\
+     (property_declaration name: (identifier) @property)\n\
+     (property_binding name: (identifier) @property)\n\
+     (behavior property: (identifier) @property)\n\
+     (member_expression property: (identifier) @property)\n\
+     (number) @number\n\
+     (color) @constant\n\
+     (string) @string\n\
+     (comment) @comment\n\
+     [\"{\" \"}\" \"(\" \")\" \"[\" \"]\"] @punctuation.bracket\n\
+     [\":\" \";\" \",\" \".\"] @punctuation.delimiter\n\
+     [\"?\" \"+\" \"-\" \"*\" \"/\" \"%\" \"==\" \"!=\" \"<\" \"<=\" \">\" \">=\" \"&&\" \"||\" \"!\"] @operator\n"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,6 +209,35 @@ mod tests {
         assert!(text.contains("binary_expression:"));
         assert!(text.contains("known_component:"));
         assert!(text.contains("known_function:"));
+    }
+
+    #[test]
+    fn tree_sitter_highlights_reference_defined_grammar_rules() {
+        let mut out = Vec::new();
+        assert_eq!(run(&["tree-sitter-highlights".into()], &mut out).unwrap(), 0);
+        let highlights = String::from_utf8(out).unwrap();
+        let grammar = tree_sitter(&words());
+        for rule in [
+            "boolean",
+            "null",
+            "known_component",
+            "component_name",
+            "known_function",
+            "call_expression",
+            "handler_name",
+            "id_binding",
+            "property_declaration",
+            "property_binding",
+            "behavior",
+            "member_expression",
+            "number",
+            "color",
+            "string",
+            "comment",
+        ] {
+            assert!(highlights.contains(&format!("({rule}")), "missing {rule} in highlights");
+            assert!(grammar.contains(&format!("{rule}:")), "missing {rule} in grammar");
+        }
     }
 
     #[test]

@@ -4,6 +4,7 @@
 mod complete;
 mod grammar;
 mod host;
+mod lsp;
 
 use acanthus_app::Actions;
 use acanthus_app::testing::{Headless, Script};
@@ -21,20 +22,30 @@ const USAGE: &str = "usage:
   acanthus new FILE                           write a starter file
   acanthus preview [--size WxH] [--reduced-motion] [--global NAME]... FILE
                                               open a file in a window with live reload
-  acanthus run [-c NAME | -p PATH] [-n NAME] [--size WxH] [--reduced-motion]
+  acanthus run [-c NAME | -p PATH] [-n NAME] [-d] [--supervise] [--size WxH] [--reduced-motion]
                                               run a configuration with live reload
   acanthus shot [--size WxH] [--scale S] [--script STEPS] [--time MS] [--reduced-motion] [--global NAME]... FILE OUT.png
                                               render a file offscreen to a picture
   acanthus where [NAME|DIR|FILE]              print the configuration file a name resolves to
   acanthus list                               show running instances
   acanthus kill --pid PID | -n NAME           stop running instances
-  acanthus grammar vim|textmate|tree-sitter   print an editor grammar generated from the component registry
+  acanthus reload [--pid PID | -n NAME]       reload a running instance over IPC
+  acanthus log [--pid PID | -n NAME] [--lines N]
+                                              print the log file of a running instance
+  acanthus ipc show|call|prop [--pid PID | -n NAME] ...
+                                              inspect or invoke IPC on a running instance
+  acanthus grammar vim|textmate|tree-sitter|tree-sitter-highlights
+                                              print an editor grammar or queries generated from the registry
   acanthus complete FILE LINE COLUMN          list components or props that fit at a position
+  acanthus lsp [--global NAME]...             run the ACN language server over stdio
   acanthus docs [TOPIC]                       print a guide of this version (no topic lists them)
 ";
 
-const GUIDES: [(&str, &str); 2] =
-    [("acn-spec", include_str!("../guides/acn-spec.md")), ("versioning", include_str!("../guides/versioning.md"))];
+const GUIDES: [(&str, &str); 3] = [
+    ("acn-spec", include_str!("../guides/acn-spec.md")),
+    ("acn-stability", include_str!("../guides/acn-stability.md")),
+    ("versioning", include_str!("../guides/versioning.md")),
+];
 
 const TEMPLATE: &str = "acn 0\nSlider {\n    id: volume\n    width: 240\n    value: 0.5\n    on_moved: log(value)\n}\n";
 
@@ -62,6 +73,7 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         Some("shot") => shot(rest, out, err),
         Some("docs") => docs(rest, out),
         Some("complete") => complete::run(rest, out),
+        Some("lsp") => lsp::run(rest),
         Some("grammar") => grammar::run(rest, out),
         Some("where") => {
             config_home().and_then(|home| host::resolve_config(&home, rest.first().map(String::as_str))).map(|path| {
@@ -74,6 +86,9 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
             0
         }),
         Some("kill") => runtime_dir().and_then(|dir| host::kill_command(&dir, rest, out)),
+        Some("reload") => runtime_dir().and_then(|dir| host::reload_command(&dir, rest, out)),
+        Some("log") => runtime_dir().and_then(|dir| host::log_command(&dir, rest, out)),
+        Some("ipc") => runtime_dir().and_then(|dir| host::ipc_command(&dir, rest, out)),
         _ => Err(String::new()),
     };
     match code {
@@ -135,7 +150,9 @@ fn check(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i3
 
 fn compile(src: &str, globals: &[String], scene: &mut Scene) -> Result<Built, Vec<Diagnostic>> {
     let theme = Theme::new();
-    let registry = standard_registry().with_colors(move |name| theme.role(name));
+    let tokens = theme.tokens;
+    let registry =
+        standard_registry().with_colors(move |name| theme.role(name)).with_scales(move |scale| tokens.scale(scale));
     let mut functions = Functions::standard();
     functions.register("log", 1..=1, |_| Ok(Value::Null));
     let doc = parse_all(src)?;
@@ -198,7 +215,7 @@ fn preview(args: &[String]) -> Result<i32, String> {
     if reduced_motion {
         acanthus_anim::set_reduced_motion(true);
     }
-    host::run_window(path, file, "acanthus.preview", size, globals, Actions::new("popup"))?;
+    host::run_window(path, file, "acanthus.preview", size, globals, Actions::new("popup"), None)?;
     Ok(0)
 }
 
@@ -206,10 +223,17 @@ fn run_host(args: &[String]) -> Result<i32, String> {
     let parsed = host::parse_run_args(args)?;
     let home = config_home()?;
     let path = host::resolve_config(&home, parsed.spec.as_deref())?;
+    if parsed.daemon {
+        return host::daemonize(args);
+    }
+    if parsed.supervise {
+        return host::supervise_process(args);
+    }
     let name = parsed.name.unwrap_or_else(|| host::DEFAULT_NAME.to_owned());
     let runtime = runtime_dir()?;
-    let _registration =
+    let registration =
         host::Registration::create(&runtime, &name, &path).map_err(|e| format!("cannot register instance: {e}"))?;
+    let _ = std::fs::OpenOptions::new().create(true).append(true).open(&registration.log);
     if parsed.reduced_motion {
         acanthus_anim::set_reduced_motion(true);
     }
@@ -220,6 +244,7 @@ fn run_host(args: &[String]) -> Result<i32, String> {
         parsed.size,
         vec!["log".to_string()],
         Actions::new("popup"),
+        Some(registration.socket.clone()),
     )?;
     Ok(0)
 }
@@ -427,10 +452,13 @@ mod tests {
     #[test]
     fn docs_lists_and_prints_guides() {
         let (code, out, _) = exec(&["docs"]);
-        assert_eq!((code, out.as_str()), (0, "acn-spec\nversioning\n"));
+        assert_eq!((code, out.as_str()), (0, "acn-spec\nacn-stability\nversioning\n"));
         let (code, out, _) = exec(&["docs", "acn-spec"]);
         assert_eq!(code, 0);
         assert!(out.starts_with("# "));
+        let (code, out, _) = exec(&["docs", "acn-stability"]);
+        assert_eq!(code, 0);
+        assert!(out.contains("ACN language stability policy"));
         let (code, _, err) = exec(&["docs", "acn-spc"]);
         assert_eq!(code, 2);
         assert!(err.contains("acn-spec"));

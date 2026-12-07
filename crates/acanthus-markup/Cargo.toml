@@ -9,6 +9,7 @@ license.workspace = true
 acanthus-app.workspace = true
 acanthus-anim.workspace = true
 acanthus-core.workspace = true
+acanthus-runtime.workspace = true
 acanthus-widgets.workspace = true
 acanthus-scene.workspace = true
 acanthus-io.workspace = true

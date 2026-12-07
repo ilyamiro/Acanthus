@@ -421,6 +421,7 @@ acanthus_scene::Node::active_focus: fn active_focus (& self) -> Signal < bool >
 acanthus_scene::Node::align: fn align (mut self , v : impl IntoSignal < Align >) -> Self
 acanthus_scene::Node::anchors: fn anchors (mut self , v : impl IntoSignal < Anchors >) -> Self
 acanthus_scene::Node::animate: fn animate (mut self , prop : Prop , motion : impl Into < Motion >) -> Self
+acanthus_scene::Node::animate_from: fn animate_from (mut self , prop : Prop , motion : impl Into < Motion > , initial : PropValue) -> Self
 acanthus_scene::Node::animated: fn animated (mut self , v : impl IntoSignal < bool >) -> Self
 acanthus_scene::Node::bind: fn bind (self , effect : Effect) -> Self
 acanthus_scene::Node::border: fn border (mut self , width : impl IntoSignal < f32 > , color : impl IntoSignal < Color >) -> Self
@@ -475,6 +476,7 @@ acanthus_scene::Node::parent: fn parent (& self) -> Option < NodeId >
 acanthus_scene::Node::preferred: fn preferred (self , w : f32 , h : f32) -> Self
 acanthus_scene::Node::preferred_height: fn preferred_height (self , h : f32) -> Self
 acanthus_scene::Node::preferred_width: fn preferred_width (self , w : f32) -> Self
+acanthus_scene::Node::prop_value: fn prop_value (& self , prop : Prop) -> Option < PropValue >
 acanthus_scene::Node::radius: fn radius (mut self , v : impl IntoSignal < f32 >) -> Self
 acanthus_scene::Node::rect: fn rect () -> Self
 acanthus_scene::Node::rotation: fn rotation (mut self , v : impl IntoSignal < f32 >) -> Self
@@ -539,6 +541,9 @@ acanthus_scene::Prop::X: variant
 acanthus_scene::Prop::Y: variant 
 acanthus_scene::Prop::animator_eligible: fn animator_eligible (self) -> bool
 acanthus_scene::Prop::name: fn name (self) -> & 'static str
+acanthus_scene::PropValue: enum [Clone, Copy, Debug, PartialEq]
+acanthus_scene::PropValue::Color: variant (Color)
+acanthus_scene::PropValue::Number: variant (f32)
 acanthus_scene::Quad.border_color: Color
 acanthus_scene::Quad.border_width: f32
 acanthus_scene::Quad.clip: Clip

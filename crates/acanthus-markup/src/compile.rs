@@ -1,7 +1,7 @@
 use crate::{Component, Diagnostic, Document, Expr, Functions, Member, Scope, Span, Value};
 use acanthus_anim::{Easing, Motion, SpringParams};
-use acanthus_core::{Color, Effect, Signal};
-use acanthus_scene::{Node, NodeId, Prop as NodeProp, Scene};
+use acanthus_core::{Color, Effect, ListSignal, Signal};
+use acanthus_scene::{Node, NodeId, Prop as NodeProp, PropValue, Scene};
 use acanthus_widgets::component::{Component as Widget, Kind, Prop, Props, Registry};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -15,10 +15,62 @@ pub struct Built {
     pub ids: HashMap<String, NodeId>,
     locals: Rc<Locals>,
     initial: HashMap<(String, String), Value>,
+    behaviors: Vec<(String, NodeProp)>,
     _effects: Vec<Effect>,
 }
 
 impl Built {
+    /// Reads the live value of property `prop` on the component with `id`.
+    pub fn prop(&self, id: &str, prop: &str) -> Option<Value> {
+        let ids = self.locals.ids.borrow();
+        let (widget, props) = ids.get(id)?;
+        let spec = widget.props().iter().find(|s| s.name == prop)?;
+        read_prop(props, spec.name, spec.kind)
+    }
+
+    /// Writes `value` into property `prop` of the component with `id`.
+    pub fn set_prop(&self, id: &str, prop: &str, value: Value) -> Result<(), String> {
+        let ids = self.locals.ids.borrow();
+        let (widget, props) = ids.get(id).ok_or_else(|| format!("no component with id `{id}`"))?;
+        let spec =
+            widget.props().iter().find(|s| s.name == prop).ok_or_else(|| format!("`{id}` has no prop `{prop}`"))?;
+        let ok = match (spec.kind, &value) {
+            (Kind::Number, Value::Number(_))
+            | (Kind::Text, Value::Text(_))
+            | (Kind::Bool, Value::Bool(_))
+            | (Kind::Color, Value::Color(_)) => true,
+            (Kind::Index, Value::Number(n)) => *n >= 0.0 && n.fract() == 0.0,
+            (Kind::TextList, Value::List(l)) => l.iter().all(|v| matches!(v, Value::Text(_))),
+            (Kind::NumberList, Value::List(l)) => l.iter().all(|v| matches!(v, Value::Number(_))),
+            _ => false,
+        };
+        if !ok {
+            return Err(format!("`{id}.{prop}` expects {}, got {}", spec.kind.word(), value.type_name()));
+        }
+        set_prop(props, spec.name, spec.kind, value);
+        Ok(())
+    }
+
+    /// All readable `(id, prop, value)` triples across every component that declared an `id`, sorted by id and prop.
+    pub fn props(&self) -> Vec<(String, String, Value)> {
+        let mut out: Vec<(String, String, Value)> =
+            snapshot_props(&self.locals).into_iter().map(|((id, prop), val)| (id, prop, val)).collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        out
+    }
+
+    pub(crate) fn animated_values(&self, scene: &Scene) -> HashMap<(String, NodeProp), PropValue> {
+        let mut out = HashMap::new();
+        for (id, prop) in &self.behaviors {
+            if let Some(node) = self.ids.get(id).and_then(|n| scene.get(*n))
+                && let Some(value) = node.prop_value(*prop)
+            {
+                out.insert((id.clone(), *prop), value);
+            }
+        }
+        out
+    }
+
     pub(crate) fn carry_state_to(&self, next: &Built) {
         let current = snapshot_props(&self.locals);
         let next_ids = next.locals.ids.borrow();
@@ -153,7 +205,7 @@ fn collect<'a>(
             Member::Property(n, s, _) if !declared.insert(n) => {
                 out.push(Diagnostic::new(*s, format!("the property `{n}` is declared twice")))
             }
-            Member::Child(child) => collect(child, ids, declared, out),
+            Member::Child(child) if child.name != "Repeater" => collect(child, ids, declared, out),
             _ => {}
         }
     }
@@ -166,6 +218,17 @@ fn validate_component(
     functions: &Functions,
     out: &mut Vec<Diagnostic>,
 ) {
+    if c.name == "Repeater" {
+        let with_index: Vec<String> = names.iter().cloned().chain(["index".to_string()]).collect();
+        for m in &c.members {
+            match m {
+                Member::Set(n, _, e) if n == "count" => out.extend(e.check(&Names(names.to_vec()), functions)),
+                Member::Child(child) => validate_component(child, registry, &with_index, functions, out),
+                _ => {}
+            }
+        }
+        return;
+    }
     let Some(widget) = registry.get(&c.name) else { return };
     let kind_of = |n: &str| widget.props().iter().find(|s| s.name == n).map(|s| s.kind);
     let with_value: Vec<String> = names.iter().cloned().chain(["value".to_string()]).collect();
@@ -345,6 +408,31 @@ fn assign(target: &Prop, v: Value) -> Result<(), String> {
     Ok(())
 }
 
+struct CopyScope {
+    parent: Rc<dyn Scope>,
+    index: Signal<usize>,
+}
+
+impl Scope for CopyScope {
+    fn roots(&self) -> Vec<String> {
+        let mut roots = self.parent.roots();
+        roots.push("index".to_owned());
+        roots
+    }
+
+    fn get(&self, path: &[String]) -> Option<Value> {
+        if path == ["index"] { Some(Value::Number(self.index.get() as f64)) } else { self.parent.get(path) }
+    }
+}
+
+fn eval_count(value: &Value) -> Option<usize> {
+    match value {
+        Value::Number(n) if *n >= 0.0 && n.fract() == 0.0 && *n <= 1000.0 => Some(*n as usize),
+        Value::List(items) if items.len() <= 1000 => Some(items.len()),
+        _ => None,
+    }
+}
+
 struct Walk<'a> {
     registry: &'a Registry,
     scene: &'a mut Scene,
@@ -352,7 +440,10 @@ struct Walk<'a> {
     functions: Rc<Functions>,
     declared: Vec<(Expr, Signal<Value>)>,
     bindings: Vec<(Expr, Prop)>,
+    repeaters: Vec<(Expr, ListSignal<usize>)>,
     ids: HashMap<String, NodeId>,
+    behaviors: Vec<(String, NodeProp)>,
+    seed: &'a HashMap<(String, NodeProp), PropValue>,
 }
 
 impl Walk<'_> {
@@ -415,8 +506,8 @@ impl Walk<'_> {
             self.locals.ids.borrow_mut().insert(id.clone(), (widget.clone(), props.clone()));
         }
         let node = widget.build(self.scene, parent, &props);
-        if let Some(id) = id {
-            self.ids.insert(id, node);
+        if let Some(id) = &id {
+            self.ids.insert(id.clone(), node);
         }
         for m in &c.members {
             if let Member::Behavior(prop, _, body) = m
@@ -424,7 +515,14 @@ impl Walk<'_> {
                     (node_prop(prop), motion(body, &self.functions), self.scene.get_mut(node))
             {
                 let taken = std::mem::replace(slot, Node::item());
-                *slot = taken.animate(prop, motion);
+                let seeded = id.as_ref().and_then(|id| self.seed.get(&(id.clone(), prop)).copied());
+                *slot = match seeded {
+                    Some(start) => taken.animate_from(prop, motion, start),
+                    None => taken.animate(prop, motion),
+                };
+                if let Some(id) = &id {
+                    self.behaviors.push((id.clone(), prop));
+                }
             }
         }
         let slots = widget.slots(self.scene, node);
@@ -434,6 +532,7 @@ impl Walk<'_> {
                 let slot = if slots.len() == 1 { slots.first() } else { slots.get(index) };
                 index += 1;
                 let result = match slot {
+                    Some(slot) if child.name == "Repeater" => self.dynamic_repeater(child, *slot).map(|()| node),
                     Some(slot) => self.component(child, *slot),
                     None => Err(Diagnostic::new(
                         child.span,
@@ -447,6 +546,70 @@ impl Walk<'_> {
             }
         }
         Ok(node)
+    }
+
+    fn dynamic_repeater(&mut self, r: &Component, parent: NodeId) -> Result<(), Diagnostic> {
+        let mut count = None;
+        let mut bodies = Vec::new();
+        for m in &r.members {
+            match m {
+                Member::Set(n, _, e) if n == "count" => count = Some(e.clone()),
+                Member::Child(body) => bodies.push(body.clone()),
+                _ => {}
+            }
+        }
+        let Some(count) = count else {
+            return Err(Diagnostic::new(r.span, "a Repeater needs `count`"));
+        };
+        let initial = count.eval(&*self.locals, &self.functions).ok().and_then(|v| eval_count(&v)).unwrap_or(0);
+        let model = ListSignal::new((0..initial).collect::<Vec<usize>>());
+        self.repeaters.push((count, model.clone()));
+        let registry = self.registry.clone();
+        let functions = self.functions.clone();
+        let parent_scope: Rc<dyn Scope> = self.locals.clone();
+        self.scene.repeater(
+            parent,
+            &model,
+            |&i| i,
+            move |scene, parent, item| {
+                let scope: Rc<dyn Scope> = Rc::new(CopyScope { parent: parent_scope.clone(), index: item.index });
+                if bodies.len() == 1 {
+                    let doc = Document { version: crate::VERSION, root: bodies[0].clone() };
+                    match build_seeded(&doc, &registry, functions.clone(), scope, scene, parent, &HashMap::new()) {
+                        Ok(built) => {
+                            let root = built.root;
+                            if let Some(slot) = scene.get_mut(root) {
+                                slot.keep(built);
+                            }
+                            root
+                        }
+                        Err(_) => scene.add(parent, Node::item()),
+                    }
+                } else {
+                    let holder = scene.add(parent, Node::item());
+                    let mut kept = Vec::new();
+                    for body in &bodies {
+                        let doc = Document { version: crate::VERSION, root: body.clone() };
+                        if let Ok(built) = build_seeded(
+                            &doc,
+                            &registry,
+                            functions.clone(),
+                            scope.clone(),
+                            scene,
+                            holder,
+                            &HashMap::new(),
+                        ) {
+                            kept.push(built);
+                        }
+                    }
+                    if let Some(slot) = scene.get_mut(holder) {
+                        slot.keep(kept);
+                    }
+                    holder
+                }
+            },
+        );
+        Ok(())
     }
 }
 
@@ -465,6 +628,18 @@ pub fn build(
     globals: Rc<dyn Scope>,
     scene: &mut Scene,
     parent: NodeId,
+) -> Result<Built, Vec<Diagnostic>> {
+    build_seeded(doc, registry, functions, globals, scene, parent, &HashMap::new())
+}
+
+pub(crate) fn build_seeded(
+    doc: &Document,
+    registry: &Registry,
+    functions: Rc<Functions>,
+    globals: Rc<dyn Scope>,
+    scene: &mut Scene,
+    parent: NodeId,
+    seed: &HashMap<(String, NodeProp), PropValue>,
 ) -> Result<Built, Vec<Diagnostic>> {
     let expanded = Document { version: doc.version, root: crate::repeat::expand(&doc.root, &functions)? };
     let doc = &expanded;
@@ -488,7 +663,10 @@ pub fn build(
         functions: functions.clone(),
         declared: Vec::new(),
         bindings: Vec::new(),
+        repeaters: Vec::new(),
         ids: HashMap::new(),
+        behaviors: Vec::new(),
+        seed,
     };
     let root = walk.component(&doc.root, parent).map_err(|d| vec![d])?;
     let mut effects = Vec::new();
@@ -510,8 +688,24 @@ pub fn build(
             Err(d) => tracing::warn!("binding: {}", d.message),
         }));
     }
+    for (expr, model) in walk.repeaters {
+        let (locals, functions) = (locals.clone(), functions.clone());
+        effects.push(Effect::new(move || match expr.eval(&*locals, &functions) {
+            Ok(v) => {
+                if let Some(n) = eval_count(&v) {
+                    let want: Vec<usize> = (0..n).collect();
+                    if model.get_untracked() != want {
+                        model.replace(want);
+                    }
+                } else {
+                    tracing::warn!("repeater count must be a whole number from 0 to 1000 or a list");
+                }
+            }
+            Err(d) => tracing::warn!("repeater: {}", d.message),
+        }));
+    }
     let initial = snapshot_props(&locals);
-    Ok(Built { root, ids: walk.ids, locals, initial, _effects: effects })
+    Ok(Built { root, ids: walk.ids, locals, initial, behaviors: walk.behaviors, _effects: effects })
 }
 
 #[cfg(test)]
@@ -726,12 +920,38 @@ mod tests {
     }
 
     #[test]
+    fn dynamic_repeater_follows_a_reactive_count() {
+        let volume = Signal::new(2.0);
+        let src = "Probe {\n Repeater {\n count: volume\n Probe { width: index * 10 + 1 }\n }\n}";
+        let mut run = compile(src, &volume);
+        let built = run.built.unwrap();
+        let visible_children = |scene: &Scene| {
+            scene
+                .get(built.root)
+                .unwrap()
+                .children()
+                .iter()
+                .filter(|&&id| scene.get(id).unwrap().visible.get_untracked())
+                .count()
+        };
+        assert_eq!(visible_children(&run.scene), 2);
+        let widths: Vec<f32> = run.taken.borrow().iter().skip(1).map(|t| t.width.get_untracked()).collect();
+        assert_eq!(widths, vec![1.0, 11.0]);
+        volume.set(4.0);
+        run.scene.frame();
+        assert_eq!(visible_children(&run.scene), 4);
+        volume.set(1.0);
+        run.scene.frame();
+        assert_eq!(visible_children(&run.scene), 1);
+    }
+
+    #[test]
     fn repeater_mistakes_are_located_errors() {
         let volume = Signal::new(0.0);
         for (src, expected) in [
             ("Probe { Repeater { Probe {} } }", "needs `count`"),
             ("Probe { Repeater { count: 2.5\n Probe {} } }", "whole number"),
-            ("Probe { Repeater { count: volume\n Probe {} } }", "`volume` has no value"),
+            ("Probe { Repeater { count: missing\n Probe {} } }", "unknown name `missing`"),
             ("Probe { Repeater { count: 1\n width: 2 } }", "takes `count`"),
             ("Repeater { count: 1 }", "root"),
             ("Probe { width: index }", "unknown name `index`"),

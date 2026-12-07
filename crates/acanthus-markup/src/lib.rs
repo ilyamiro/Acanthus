@@ -11,7 +11,7 @@ mod lex;
 mod parse;
 mod repeat;
 
-pub use actions::bind_actions;
+pub use actions::{bind_actions, bind_i18n};
 pub use compile::{Built, build};
 pub use diag::{Diagnostic, Span};
 pub use expr::{Expr, ExprKind, Functions, Op, Scope, Value};

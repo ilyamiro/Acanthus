@@ -380,7 +380,7 @@ impl Component for SwitchComponent {
             PropSpec::number("y", || Prop::number(0.0)),
             PropSpec::number("width", || Prop::number(0.0)),
             PropSpec::number("height", || Prop::number(32.0)),
-            PropSpec::number("corner", || Prop::number(8.0)),
+            PropSpec::scaled("corner", "radii.md", || Prop::number(8.0)),
             PropSpec::number("font_size", || Prop::number(14.0)),
             PropSpec::number("min_font_size", || Prop::number(9.0)),
             PropSpec::text("family", || Prop::text("")),

@@ -155,6 +155,7 @@ acanthus_widgets::component::Props::event: fn event (& self , name : & str) -> R
 acanthus_widgets::component::Props::flickable: fn flickable (& self , name : & str) -> Flickable
 acanthus_widgets::component::Props::index: fn index (& self , name : & str) -> Signal < usize >
 acanthus_widgets::component::Props::index_event: fn index_event (& self , name : & str) -> Rc < dyn Fn (usize) >
+acanthus_widgets::component::Props::is_given: fn is_given (& self , name : & str) -> bool
 acanthus_widgets::component::Props::node: fn node (& self , name : & str) -> NodeId
 acanthus_widgets::component::Props::number: fn number (& self , name : & str) -> Signal < f32 >
 acanthus_widgets::component::Props::number_event: fn number_event (& self , name : & str) -> Rc < dyn Fn (f32) >
@@ -163,7 +164,7 @@ acanthus_widgets::component::Props::point: fn point (& self , name : & str) -> S
 acanthus_widgets::component::Props::text: fn text (& self , name : & str) -> Signal < String >
 acanthus_widgets::component::Props::text_list: fn text_list (& self , name : & str) -> Signal < Vec < String > >
 acanthus_widgets::component::Props::text_slots: fn text_slots (& self , name : & str) -> Vec < Signal < String > >
-acanthus_widgets::component::Registry: struct [Default]
+acanthus_widgets::component::Registry: struct [Clone, Default]
 acanthus_widgets::component::Registry::build: fn build (& self , name : & str , scene : & mut Scene , parent : NodeId , given : Vec < (String , Prop) > ,) -> Result < NodeId , BuildError >
 acanthus_widgets::component::Registry::get: fn get (& self , name : & str) -> Option < Rc < dyn Component > >
 acanthus_widgets::component::Registry::names: fn names (& self) -> Vec < & 'static str >
@@ -267,6 +268,7 @@ acanthus_widgets::menu::Menu.highlighted: Signal < Option < usize > >
 acanthus_widgets::menu::Menu.node: NodeId
 acanthus_widgets::menu::Menu.size: Signal < Vec2 >
 acanthus_widgets::menu::Menu: struct
+acanthus_widgets::menu::MenuComponent: struct
 acanthus_widgets::menu::MenuEntry: enum [Clone]
 acanthus_widgets::menu::MenuEntry::Item: variant (MenuItem)
 acanthus_widgets::menu::MenuEntry::Separator: variant 
@@ -327,6 +329,11 @@ acanthus_widgets::popup_frame::PopupFrameSpec.slide: f32
 acanthus_widgets::popup_frame::PopupFrameSpec.width: Signal < f32 >
 acanthus_widgets::popup_frame::PopupFrameSpec: struct
 acanthus_widgets::popup_frame::popup_frame: fn popup_frame (scene : & mut Scene , parent : NodeId , spec : PopupFrameSpec) -> NodeId
+acanthus_widgets::primitives::ColumnComponent: struct
+acanthus_widgets::primitives::ItemComponent: struct
+acanthus_widgets::primitives::RectComponent: struct
+acanthus_widgets::primitives::RowComponent: struct
+acanthus_widgets::primitives::TextComponent: struct
 acanthus_widgets::profiler::overlay: fn overlay (scene : & mut Scene , parent : NodeId , label : impl Fn (& FrameStats) -> String + 'static) -> NodeId
 acanthus_widgets::progress::INDETERMINATE_MS: const INDETERMINATE_MS: u32
 acanthus_widgets::progress::ProgressBar.fill: Signal < Color >
@@ -605,7 +612,13 @@ impl Component for acanthus_widgets::choice::RadioGroupComponent
 impl Component for acanthus_widgets::dialog::DialogComponent
 impl Component for acanthus_widgets::dropdown::DropdownComponent
 impl Component for acanthus_widgets::marquee::MarqueeComponent
+impl Component for acanthus_widgets::menu::MenuComponent
 impl Component for acanthus_widgets::popup_frame::PopupFrameComponent
+impl Component for acanthus_widgets::primitives::ColumnComponent
+impl Component for acanthus_widgets::primitives::ItemComponent
+impl Component for acanthus_widgets::primitives::RectComponent
+impl Component for acanthus_widgets::primitives::RowComponent
+impl Component for acanthus_widgets::primitives::TextComponent
 impl Component for acanthus_widgets::progress::ProgressBarComponent
 impl Component for acanthus_widgets::progress::SpinnerComponent
 impl Component for acanthus_widgets::scrollbar::ScrollBarComponent

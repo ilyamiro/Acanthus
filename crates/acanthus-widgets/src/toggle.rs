@@ -154,7 +154,7 @@ impl Component for ToggleComponent {
             PropSpec::number("x", || Prop::number(0.0)),
             PropSpec::number("y", || Prop::number(0.0)),
             PropSpec::number("scale", || Prop::number(1.0)),
-            PropSpec::number("corner", || Prop::number(12.0)),
+            PropSpec::scaled("corner", "radii.lg", || Prop::number(12.0)),
             PropSpec::bool("checked", || Prop::bool(false)),
             PropSpec::bool("enabled", || Prop::bool(true)),
             PropSpec::themed("accent", "primary"),

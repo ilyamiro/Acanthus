@@ -1,4 +1,5 @@
-use crate::{Built, Diagnostic, Functions, Scope, build, parse_all};
+use crate::compile::build_seeded;
+use crate::{Built, Diagnostic, Functions, Scope, parse_all};
 use acanthus_core::Color;
 use acanthus_io::{IoError, Watch};
 use acanthus_scene::{Anchors, Node, NodeId, Scene};
@@ -50,6 +51,11 @@ impl Hot {
         self.built.as_ref()
     }
 
+    /// Marks the file dirty so the next [`Hot::poll`] reloads it even if its mtime did not change.
+    pub fn request_reload(&self) {
+        self.dirty.set(true);
+    }
+
     /// Reloads when the file changed since the last call (or was never built); `None` when it did not.
     pub fn poll(&mut self, scene: &mut Scene, parent: NodeId) -> Option<Result<(), Vec<Diagnostic>>> {
         self.dirty.get().then(|| self.reload(scene, parent))
@@ -72,8 +78,10 @@ impl Hot {
                 ));
             }
         };
-        let result = parse_all(&src)
-            .and_then(|doc| build(&doc, &self.registry, self.functions.clone(), self.globals.clone(), scene, parent));
+        let seed = self.built.as_ref().map(|old| old.animated_values(scene)).unwrap_or_default();
+        let result = parse_all(&src).and_then(|doc| {
+            build_seeded(&doc, &self.registry, self.functions.clone(), self.globals.clone(), scene, parent, &seed)
+        });
         match result {
             Ok(built) => {
                 if let Some(old) = self.built.replace(built) {
@@ -230,5 +238,46 @@ mod tests {
         std::fs::write(&path, "Box { id: card\nwidth: 9\nheight: 30 }").unwrap();
         hot.reload(&mut scene, root).unwrap();
         assert_eq!(width(&scene, &hot), 9.0);
+    }
+
+    #[test]
+    fn running_behavior_animations_continue_across_reload() {
+        struct Global(Signal<f64>);
+        impl Scope for Global {
+            fn roots(&self) -> Vec<String> {
+                vec!["target".into()]
+            }
+            fn get(&self, path: &[String]) -> Option<crate::Value> {
+                (path == ["target"]).then(|| crate::Value::Number(self.0.get()))
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.acn");
+        let target = Signal::new(0.0);
+        let src = "Box { id: card\nwidth: target\nheight: 10\nBehavior on width { Tween { duration: 100; easing: \"Linear\" } }\n}";
+        std::fs::write(&path, src).unwrap();
+        let mut registry = Registry::new();
+        registry.register(Box_);
+        let mut hot =
+            Hot::new(path.clone(), Rc::new(registry), Rc::new(Functions::standard()), Rc::new(Global(target.clone())));
+        let mut scene = Scene::new(Fonts::new());
+        let root = scene.root();
+        hot.reload(&mut scene, root).unwrap();
+        target.set(10.0);
+        acanthus_anim::tick(0.05);
+        assert!((width(&scene, &hot) - 5.0).abs() < 1e-2);
+        std::fs::write(
+            &path,
+            "Box { id: card\nwidth: target\nheight: 20\nBehavior on width { Tween { duration: 100; easing: \"Linear\" } }\n}",
+        )
+        .unwrap();
+        hot.reload(&mut scene, root).unwrap();
+        let after = width(&scene, &hot);
+        assert!((after - 5.0).abs() < 1e-2, "expected mid-flight width ~5.0, got {after}");
+        acanthus_anim::tick(0.05);
+        let later = width(&scene, &hot);
+        assert!(later > 7.0 && later < 8.0, "expected continued glide ~7.5, got {later}");
+        acanthus_anim::tick(0.1);
+        assert_eq!(width(&scene, &hot), 10.0);
     }
 }

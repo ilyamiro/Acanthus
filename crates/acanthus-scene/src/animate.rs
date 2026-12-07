@@ -1,7 +1,7 @@
 use std::any::Any;
 
 use acanthus_anim::{Animatable, Animated, Motion};
-use acanthus_core::Signal;
+use acanthus_core::{Color, Signal};
 
 use crate::node::{Kind, Node};
 
@@ -56,13 +56,58 @@ impl Prop {
     }
 }
 
+/// Current value of an animatable node property, used to seed a replacement animation across a reload.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PropValue {
+    /// A numeric property value (`x`, `y`, `width`, `height`, `opacity`, `scale`, `rotation`, `radius`, `border-width`).
+    Number(f32),
+    /// A colour property value (`color`, `border-color`).
+    Color(Color),
+}
+
 fn follow<T: Animatable>(slot: &mut Signal<T>, motion: Motion) -> Box<dyn Any> {
     let animated = Animated::new(slot, motion);
     *slot = animated.signal().clone();
     Box::new(animated)
 }
 
+fn follow_from<T: Animatable>(slot: &mut Signal<T>, initial: T, motion: Motion) -> Box<dyn Any> {
+    let animated = Animated::new_from(slot, initial, motion);
+    *slot = animated.signal().clone();
+    Box::new(animated)
+}
+
 impl Node {
+    /// Reads the current live value of `prop` on this node, or `None` when this node kind does not carry it.
+    pub fn prop_value(&self, prop: Prop) -> Option<PropValue> {
+        Some(match prop {
+            Prop::X => PropValue::Number(self.x.get_untracked()),
+            Prop::Y => PropValue::Number(self.y.get_untracked()),
+            Prop::Opacity => PropValue::Number(self.opacity.get_untracked()),
+            Prop::Scale => PropValue::Number(self.scale.get_untracked()),
+            Prop::Rotation => PropValue::Number(self.rotation.get_untracked()),
+            Prop::Width => PropValue::Number(self.width.as_ref()?.get_untracked()),
+            Prop::Height => PropValue::Number(self.height.as_ref()?.get_untracked()),
+            Prop::Color => match &self.kind {
+                Kind::Rect(s) => PropValue::Color(s.color.get_untracked()),
+                Kind::Text(s) => PropValue::Color(s.color.get_untracked()),
+                _ => return None,
+            },
+            Prop::Radius => match &self.kind {
+                Kind::Rect(s) => PropValue::Number(s.radius.get_untracked()),
+                _ => return None,
+            },
+            Prop::BorderWidth => match &self.kind {
+                Kind::Rect(s) => PropValue::Number(s.border_width.get_untracked()),
+                _ => return None,
+            },
+            Prop::BorderColor => match &self.kind {
+                Kind::Rect(s) => PropValue::Color(s.border_color.get_untracked()),
+                _ => return None,
+            },
+        })
+    }
+
     /// Makes `prop` follow its current binding with `motion`: every change of the value the node was given glides to it instead of jumping (QML `Behavior on x`). Apply it after the property is set; a property the node's kind does not have is ignored with a warning. Calling it again on the same property chains the motions.
     pub fn animate(mut self, prop: Prop, motion: impl Into<Motion>) -> Self {
         let motion = motion.into();
@@ -91,6 +136,43 @@ impl Node {
                 Kind::Rect(s) => Some(follow(&mut s.border_color, motion)),
                 _ => None,
             },
+        };
+        match followed {
+            Some(animated) => self.owned.push(animated),
+            None => tracing::warn!("animate({}) has no effect on this node", prop.name()),
+        }
+        self
+    }
+
+    /// Like [`Node::animate`], starting from `initial` so an in-flight animation can continue seamlessly on a rebuilt node.
+    pub fn animate_from(mut self, prop: Prop, motion: impl Into<Motion>, initial: PropValue) -> Self {
+        let motion = motion.into();
+        let followed = match (prop, initial) {
+            (Prop::X, PropValue::Number(v)) => Some(follow_from(&mut self.x, v, motion)),
+            (Prop::Y, PropValue::Number(v)) => Some(follow_from(&mut self.y, v, motion)),
+            (Prop::Opacity, PropValue::Number(v)) => Some(follow_from(&mut self.opacity, v, motion)),
+            (Prop::Scale, PropValue::Number(v)) => Some(follow_from(&mut self.scale, v, motion)),
+            (Prop::Rotation, PropValue::Number(v)) => Some(follow_from(&mut self.rotation, v, motion)),
+            (Prop::Width, PropValue::Number(v)) => self.width.as_mut().map(|s| follow_from(s, v, motion)),
+            (Prop::Height, PropValue::Number(v)) => self.height.as_mut().map(|s| follow_from(s, v, motion)),
+            (Prop::Color, PropValue::Color(v)) => match &mut self.kind {
+                Kind::Rect(s) => Some(follow_from(&mut s.color, v, motion)),
+                Kind::Text(s) => Some(follow_from(&mut s.color, v, motion)),
+                _ => None,
+            },
+            (Prop::Radius, PropValue::Number(v)) => match &mut self.kind {
+                Kind::Rect(s) => Some(follow_from(&mut s.radius, v, motion)),
+                _ => None,
+            },
+            (Prop::BorderWidth, PropValue::Number(v)) => match &mut self.kind {
+                Kind::Rect(s) => Some(follow_from(&mut s.border_width, v, motion)),
+                _ => None,
+            },
+            (Prop::BorderColor, PropValue::Color(v)) => match &mut self.kind {
+                Kind::Rect(s) => Some(follow_from(&mut s.border_color, v, motion)),
+                _ => None,
+            },
+            _ => return self.animate(prop, motion),
         };
         match followed {
             Some(animated) => self.owned.push(animated),

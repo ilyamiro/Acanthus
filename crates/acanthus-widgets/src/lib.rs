@@ -7,6 +7,7 @@ pub mod dropdown;
 pub mod marquee;
 pub mod menu;
 pub mod popup_frame;
+pub mod primitives;
 pub mod profiler;
 pub mod progress;
 pub mod screencopy;
@@ -37,6 +38,12 @@ pub fn standard_registry() -> component::Registry {
     registry.register(tooltip::TooltipComponent);
     registry.register(button::IconButtonComponent);
     registry.register(marquee::MarqueeComponent);
+    registry.register(menu::MenuComponent);
+    registry.register(primitives::ColumnComponent);
+    registry.register(primitives::ItemComponent);
+    registry.register(primitives::RectComponent);
+    registry.register(primitives::RowComponent);
+    registry.register(primitives::TextComponent);
     registry.register(switch::SwitchComponent);
     registry.register(tabs::TabsComponent);
     registry.register(dropdown::DropdownComponent);
@@ -63,15 +70,20 @@ mod tests {
             vec![
                 "Chart",
                 "Checkbox",
+                "Column",
                 "Dialog",
                 "Dropdown",
                 "FluidWave",
                 "IconButton",
+                "Item",
                 "Marquee",
+                "Menu",
                 "NumberSelector",
                 "PopupFrame",
                 "ProgressBar",
                 "RadioGroup",
+                "Rect",
+                "Row",
                 "ScrollBar",
                 "SearchField",
                 "Slider",
@@ -79,6 +91,7 @@ mod tests {
                 "Spinner",
                 "Switch",
                 "Tabs",
+                "Text",
                 "TextArea",
                 "TimeSelector",
                 "Toggle",

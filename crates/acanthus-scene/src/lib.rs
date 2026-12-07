@@ -22,7 +22,7 @@ mod units;
 pub use acanthus_image::{
     Decoded, FillMode, IconLookup, ImageId, ImageStatus, ImageStore, MemorySlot, Painting, Path, register_memory_image,
 };
-pub use animate::Prop;
+pub use animate::{Prop, PropValue};
 pub use axes::{Axis, flags_for as axes_flags, lookup as axes_lookup};
 pub use cosmic_text::CacheKey;
 pub use display::{Clip, Glyph, ImageDraw, LayerBegin, LayerFx, LayerShadowFx, Primitive, Quad, ShaderDraw, ShapeClip};

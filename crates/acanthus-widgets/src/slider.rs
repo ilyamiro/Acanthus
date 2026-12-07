@@ -285,7 +285,7 @@ impl Component for SliderComponent {
             PropSpec::number("opacity", || Prop::number(1.0)),
             PropSpec::bool("visible", || Prop::bool(true)),
             PropSpec::number("value", || Prop::number(0.0)),
-            PropSpec::number("corner_radius", || Prop::number(8.0)),
+            PropSpec::scaled("corner_radius", "radii.md", || Prop::number(8.0)),
             PropSpec::number("handle_size", || Prop::number(16.0)),
             PropSpec::themed("background", "surface1"),
             PropSpec::themed("accent", "primary"),

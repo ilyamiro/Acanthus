@@ -38,26 +38,28 @@ fn repeat(r: &Component, index: Option<f64>, cx: &mut Ctx) -> Vec<Member> {
     let (mut count, mut bodies) = (None, Vec::new());
     for m in &r.members {
         match m {
-            Member::Set(n, _, e) if n == "count" => {
-                count = Some(index.map_or_else(|| e.clone(), |i| e.bind("index", i)))
+            Member::Set(n, s, e) if n == "count" => {
+                count = Some((*s, index.map_or_else(|| e.clone(), |i| e.bind("index", i))));
             }
             Member::Child(body) => bodies.push(body),
             _ => cx.errors.push(Diagnostic::new(r.span, "a Repeater takes `count` and components")),
         }
     }
-    let Some(count) = count else {
+    let Some((count_span, count)) = count else {
         cx.errors.push(Diagnostic::new(r.span, "a Repeater needs `count`"));
         return Vec::new();
     };
     let n = match count.eval(&Names(Vec::new()), cx.functions) {
         Ok(Value::Number(n)) if n >= 0.0 && n.fract() == 0.0 && n <= LIMIT => n as usize,
+        Ok(Value::List(items)) if items.len() <= LIMIT as usize => items.len(),
         Ok(_) => {
             cx.errors.push(Diagnostic::new(count.span, format!("`count` must be a whole number from 0 to {LIMIT}")));
             return Vec::new();
         }
-        Err(d) => {
-            cx.errors.push(d);
-            return Vec::new();
+        Err(_) => {
+            let mut members = vec![Member::Set("count".to_owned(), count_span, count)];
+            members.extend(bodies.into_iter().cloned().map(Member::Child));
+            return vec![Member::Child(Component { name: r.name.clone(), span: r.span, members })];
         }
     };
     let mut out = Vec::new();

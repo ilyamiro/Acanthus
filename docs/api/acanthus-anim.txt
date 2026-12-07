@@ -10,6 +10,7 @@ acanthus_anim::Animatable::lerp: provided fn lerp (& self , to : & Self , t : f3
 acanthus_anim::Animated: struct< T : Animatable >
 acanthus_anim::Animated::get: fn get (& self) -> T
 acanthus_anim::Animated::new: fn new (source : & Signal < T > , motion : Motion) -> Self
+acanthus_anim::Animated::new_from: fn new_from (source : & Signal < T > , initial : T , motion : Motion) -> Self
 acanthus_anim::Animated::signal: fn signal (& self) -> & Signal < T >
 acanthus_anim::Animated::with: fn with < M : Into < Motion > > (source : & Signal < T > , motion : impl Fn (& T) -> M + 'static) -> Self
 acanthus_anim::Animation: trait

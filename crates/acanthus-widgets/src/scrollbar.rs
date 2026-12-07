@@ -137,7 +137,7 @@ impl Component for ScrollBarComponent {
             PropSpec::number("x", || Prop::number(0.0)),
             PropSpec::number("top", || Prop::number(0.0)),
             PropSpec::number("width", || Prop::number(4.0)),
-            PropSpec::number("radius", || Prop::number(2.0)),
+            PropSpec::scaled("radius", "radii.sm", || Prop::number(2.0)),
             PropSpec::point("view", || Prop::Point(Signal::new(Vec2::ZERO))),
             PropSpec::required("flickable", Kind::Flickable),
             PropSpec::themed("color", "overlay1"),

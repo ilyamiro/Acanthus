@@ -6,6 +6,10 @@ All notable changes to the Acanthus engine crates. The policy is in `acanthus do
 
 ### Added
 
+- `acanthus-widgets`: scene primitive components (`Item`, `Rect`, `Text`, `Column`, `Row`) and `Menu` registered in `standard_registry()`; `Props::is_given` reports explicitly supplied props; `Registry` implements `Clone`; `Toggle`, `Switch`, `Slider` and `ScrollBar` corners/radii now follow design scale tokens (`PropSpec::scaled`).
+- `acanthus_anim::Animated::new_from` and `acanthus_scene::{PropValue, Node::prop_value, Node::animate_from}` allow in-flight `Behavior` animations on same-id nodes to continue across `acanthus_markup::Hot::reload` without snapping.
+- `acanthus_markup`: dynamic `Repeater` (`count` driven by reactive expressions or lists via `Scene::repeater`), `bind_i18n` (`t(key)` with compile-time literal key checking), `Built::{prop, set_prop, props}`, `Hot::request_reload`, markup proof tests for a calendar popup and the three hello examples, and `acn 0` compatibility tests.
+- `acanthus-cli`: `acanthus lsp` stdio language server (diagnostics, completion, hover, definition, references, rename), `acanthus grammar tree-sitter-highlights`, `acanthus docs acn-stability`, host `IpcServer` wiring with `acanthus ipc show|call|prop`, `acanthus reload`, `acanthus log`, `acanthus run -d`/`--supervise`, design scale tokens (`with_scales`) and neighbouring `i18n/` binding.
 - `acanthus grammar tree-sitter` prints a Tree-sitter `grammar.js` for ACN generated from the widget registry and standard functions.
 - `acanthus_markup::Hot`: live prop state of components with the same `id` now survives reloads unless the markup itself changes that property.
 - `acanthus preview [--size WxH] [--reduced-motion] [--global NAME]... FILE` and `acanthus run [-c NAME | -p PATH] [-n NAME] [--size WxH] [--reduced-motion]` open ACN files in a window with live reload (`Hot`), bound `Actions`, and instance registration in `$XDG_RUNTIME_DIR/acanthus/`; `App::on_update` and `State::scene_mut` expose an event-loop hook for surfaces.

@@ -256,6 +256,14 @@ impl Document {
 }
 
 fn check_component(c: &Component, registry: &Registry, out: &mut Vec<Diagnostic>) {
+    if c.name == "Repeater" {
+        for m in &c.members {
+            if let Member::Child(child) = m {
+                check_component(child, registry, out);
+            }
+        }
+        return;
+    }
     let Some(component) = registry.get(&c.name) else {
         out.push(Diagnostic::unknown(c.span, "component", &c.name, registry.names()));
         return;

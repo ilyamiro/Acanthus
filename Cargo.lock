@@ -36,12 +36,17 @@ version = "0.1.0"
 dependencies = [
  "acanthus-anim",
  "acanthus-app",
+ "acanthus-core",
+ "acanthus-io",
  "acanthus-markup",
  "acanthus-runtime",
  "acanthus-scene",
+ "acanthus-wayland",
  "acanthus-widgets",
+ "calloop",
  "image",
  "rustix",
+ "serde_json",
  "tempfile",
 ]
 
@@ -95,6 +100,7 @@ dependencies = [
  "acanthus-app",
  "acanthus-core",
  "acanthus-io",
+ "acanthus-runtime",
  "acanthus-scene",
  "acanthus-widgets",
  "calloop",

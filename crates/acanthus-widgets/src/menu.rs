@@ -11,6 +11,7 @@ use acanthus_scene::{
     Anchors, CursorShape, Key, LayerEffect, MouseArea, MouseButton, Node, NodeId, Scene, TransformOrigin,
 };
 
+use crate::component::{Component, Prop, PropSpec, Props};
 use crate::popup_frame::morph;
 use crate::timing::FAST;
 
@@ -442,6 +443,95 @@ pub fn menu(scene: &mut Scene, parent: NodeId, spec: MenuSpec) -> Menu {
     Menu { node: outer, size, highlighted, entries }
 }
 
+/// The menu as a [`Component`] named `Menu`. A `"-"` label creates a separator row.
+pub struct MenuComponent;
+
+impl Component for MenuComponent {
+    fn name(&self) -> &'static str {
+        "Menu"
+    }
+
+    fn props(&self) -> &'static [PropSpec] {
+        const PROPS: &[PropSpec] = &[
+            PropSpec::text_slots("items"),
+            PropSpec::bool("open", || Prop::bool(false)),
+            PropSpec::number("min_width", || Prop::number(140.0)),
+            PropSpec::text("font_family", || Prop::text("")),
+            PropSpec::number("font_size", || Prop::number(13.0)),
+            PropSpec::scaled("radius", "radii.md", || Prop::number(8.0)),
+            PropSpec::number("shadow_blur", || Prop::number(16.0)),
+            PropSpec::themed("background", "base"),
+            PropSpec::themed("border", "surface1"),
+            PropSpec::themed("highlight", "primary"),
+            PropSpec::themed("text", "text"),
+            PropSpec::themed("muted", "subtext0"),
+            PropSpec::themed("highlight_text", "base"),
+            PropSpec::themed("shadow", "crust"),
+            PropSpec::index_event("on_select"),
+            PropSpec::event("on_close"),
+        ];
+        PROPS
+    }
+
+    fn build(&self, scene: &mut Scene, parent: NodeId, props: &Props) -> NodeId {
+        let slots = props.text_slots("items");
+        let entries: Vec<MenuEntry> = slots
+            .into_iter()
+            .enumerate()
+            .map(|(index, label)| {
+                if label.get_untracked() == "-" {
+                    MenuEntry::Separator
+                } else {
+                    MenuEntry::Item(MenuItem {
+                        id: index.to_string(),
+                        label,
+                        enabled: Signal::new(true),
+                        checked: None,
+                        shortcut: None,
+                        submenu: false,
+                    })
+                }
+            })
+            .collect();
+        let on_select = props.index_event("on_select");
+        let on_close = props.event("on_close");
+        let style = MenuStyle {
+            background: props.color("background"),
+            border: props.color("border"),
+            highlight: props.color("highlight"),
+            text: props.color("text"),
+            muted: props.color("muted"),
+            highlight_text: props.color("highlight_text"),
+            family: props.text("font_family"),
+            font_size: props.number("font_size").get_untracked(),
+            radius: props.number("radius").get_untracked(),
+            min_width: props.number("min_width").get_untracked(),
+            shadow: props.color("shadow").get_untracked(),
+            shadow_blur: props.number("shadow_blur").get_untracked(),
+        };
+        menu(
+            scene,
+            parent,
+            MenuSpec {
+                entries,
+                style,
+                open: props.bool("open"),
+                on_outcome: Rc::new(move |outcome| match outcome {
+                    Outcome::Run(id) => {
+                        if let Ok(index) = id.parse::<usize>() {
+                            on_select(index);
+                        }
+                    }
+                    Outcome::OpenSubmenu(index) => on_select(index),
+                    Outcome::Close => on_close(),
+                    Outcome::None => {}
+                }),
+            },
+        )
+        .node
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -612,5 +702,43 @@ mod tests {
         scene.pointer_button_at(MouseButton::Left, true, 0.3);
         scene.pointer_button_at(MouseButton::Left, false, 0.3);
         assert_eq!(seen.borrow().len(), 1);
+    }
+
+    #[test]
+    fn the_registry_builds_a_menu_component_and_reports_selection_and_close() {
+        let mut registry = crate::component::Registry::new().with_colors(|_| Some(Signal::new(Color::hex(0x334455))));
+        registry.register(MenuComponent);
+        let picked = Rc::new(RefCell::new(Vec::new()));
+        let closed = Rc::new(std::cell::Cell::new(0));
+        let (p, c) = (picked.clone(), closed.clone());
+        let open = Signal::new(true);
+        let mut scene = Scene::new(Fonts::new());
+        let root = scene.root();
+        let node = registry
+            .build(
+                "Menu",
+                &mut scene,
+                root,
+                vec![
+                    ("open".into(), Prop::Bool(open)),
+                    (
+                        "items".into(),
+                        Prop::TextSlots(["Copy", "-", "Quit"].map(|t| Signal::new(t.to_owned())).to_vec()),
+                    ),
+                    ("on_select".into(), Prop::IndexEvent(Rc::new(move |i| p.borrow_mut().push(i)))),
+                    ("on_close".into(), Prop::Event(Rc::new(move || c.set(c.get() + 1)))),
+                ],
+            )
+            .unwrap();
+        scene.set_viewport(Vec2::new(300.0, 300.0), 1.0);
+        acanthus_anim::tick(0.5);
+        scene.frame();
+        scene.set_focus(Some(node));
+        scene.key_event(&KeyEvent::new(Key::Down));
+        scene.key_event(&KeyEvent::new(Key::Down));
+        scene.key_event(&KeyEvent::new(Key::Enter));
+        scene.key_event(&KeyEvent::new(Key::Escape));
+        assert_eq!(*picked.borrow(), vec![2]);
+        assert_eq!(closed.get(), 1);
     }
 }

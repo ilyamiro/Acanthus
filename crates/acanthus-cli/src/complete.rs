@@ -1,7 +1,7 @@
 use acanthus_widgets::standard_registry;
 use std::io::Write;
 
-fn enclosing(text: &str) -> Option<String> {
+pub(crate) fn enclosing(text: &str) -> Option<String> {
     let mut stack: Vec<Option<String>> = Vec::new();
     let mut word = String::new();
     let mut last = None;
@@ -49,13 +49,7 @@ fn prefix(text: &str) -> &str {
     &text[start..]
 }
 
-pub(crate) fn run(args: &[String], out: &mut dyn Write) -> Result<i32, String> {
-    let [file, line, col] = args else { return Err("complete takes FILE LINE COLUMN".into()) };
-    let src = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
-    let (line, col): (usize, usize) = (
-        line.parse().map_err(|_| "LINE is a number from 1".to_owned())?,
-        col.parse().map_err(|_| "COLUMN is a number from 1".to_owned())?,
-    );
+pub(crate) fn items(src: &str, line: usize, col: usize) -> Vec<(&'static str, String, String)> {
     let mut before = String::new();
     for (i, text) in src.split_inclusive('\n').enumerate() {
         if i + 1 < line {
@@ -68,7 +62,7 @@ pub(crate) fn run(args: &[String], out: &mut dyn Write) -> Result<i32, String> {
     let typed = prefix(&before).to_owned();
     let registry = standard_registry();
     let parent = enclosing(&before[..before.len() - typed.len()]);
-    let mut rows: Vec<(&str, String, String)> = Vec::new();
+    let mut rows: Vec<(&'static str, String, String)> = Vec::new();
     if let Some(component) = parent.as_deref().and_then(|name| registry.get(name)) {
         for p in component.props() {
             rows.push(("prop", p.name.to_owned(), p.kind.word().to_owned()));
@@ -81,7 +75,17 @@ pub(crate) fn run(args: &[String], out: &mut dyn Write) -> Result<i32, String> {
     }
     rows.retain(|(_, name, _)| name.starts_with(&typed));
     rows.sort();
-    for (kind, name, detail) in rows {
+    rows
+}
+
+pub(crate) fn run(args: &[String], out: &mut dyn Write) -> Result<i32, String> {
+    let [file, line, col] = args else { return Err("complete takes FILE LINE COLUMN".into()) };
+    let src = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    let (line, col): (usize, usize) = (
+        line.parse().map_err(|_| "LINE is a number from 1".to_owned())?,
+        col.parse().map_err(|_| "COLUMN is a number from 1".to_owned())?,
+    );
+    for (kind, name, detail) in items(&src, line, col) {
         let _ = writeln!(out, "{kind}\t{name}\t{detail}");
     }
     Ok(0)

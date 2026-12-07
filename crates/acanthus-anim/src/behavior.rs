@@ -61,19 +61,28 @@ impl<T: Animatable> Animated<T> {
         Animated::with(source, move |_| motion)
     }
 
+    /// Follows `source` with a fixed motion starting from `initial`, animating immediately when `source` already differs from `initial`.
+    pub fn new_from(source: &Signal<T>, initial: T, motion: Motion) -> Self {
+        Animated::with_initial(source, initial, move |_| motion)
+    }
+
     /// Follows `source` with a motion chosen from each new target value.
     pub fn with<M: Into<Motion>>(source: &Signal<T>, motion: impl Fn(&T) -> M + 'static) -> Self {
-        let value = Signal::new(source.get_untracked());
+        Animated::with_initial(source, source.get_untracked(), motion)
+    }
+
+    fn with_initial<M: Into<Motion>>(source: &Signal<T>, initial: T, motion: impl Fn(&T) -> M + 'static) -> Self {
+        let skip_first = Cell::new(initial == source.get_untracked());
+        let value = Signal::new(initial);
         let running = Rc::new(Running(RefCell::new(None)));
         let velocity: Rc<Cell<[f32; 4]>> = Rc::default();
-        let first = Cell::new(true);
         let source = source.clone();
         let target = value.clone();
         let slot = running.clone();
         let effect = Effect::new(move || {
             let to = source.get();
             let reduced = crate::reduced_motion();
-            if first.replace(false) {
+            if skip_first.replace(false) {
                 return;
             }
             untrack(|| {
@@ -155,5 +164,16 @@ mod tests {
         tick(0.1);
         src.set(1.0);
         assert_eq!(anim.get(), 1.0);
+    }
+
+    #[test]
+    fn new_from_glides_from_an_in_flight_value() {
+        let src = Signal::new(10.0f32);
+        let anim = Animated::new_from(&src, 4.0, Motion::tween(100, Easing::Linear));
+        assert_eq!(anim.get(), 4.0);
+        tick(0.05);
+        assert!((anim.get() - 7.0).abs() < 1e-3);
+        tick(0.06);
+        assert_eq!(anim.get(), 10.0);
     }
 }
