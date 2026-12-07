@@ -12,6 +12,7 @@ acanthus_wayland::App::layer_surface: fn layer_surface (& mut self , config : La
 acanthus_wayland::App::lock: fn lock (& mut self , config : LockConfig , build : impl FnMut (& mut Scene , & OutputInfo) + 'static ,) -> Result < Signal < LockPhase > , AppError >
 acanthus_wayland::App::loop_handle: fn loop_handle (& self) -> calloop :: LoopHandle < 'static , State >
 acanthus_wayland::App::new: fn new () -> Result < Self , AppError >
+acanthus_wayland::App::on_update: fn on_update (& mut self , f : impl FnMut (& mut State) + 'static)
 acanthus_wayland::App::outputs: fn outputs (& self) -> Signal < Vec < OutputInfo > >
 acanthus_wayland::App::per_output: fn per_output (& mut self , config : impl Fn (& OutputInfo) -> LayerConfig + 'static , build : impl FnMut (& mut Scene , & OutputInfo) + 'static ,)
 acanthus_wayland::App::per_output_lazy: fn per_output_lazy (& mut self , open : Signal < bool > , linger : Duration , config : impl Fn (& OutputInfo) -> LayerConfig + 'static , build : impl FnMut (& mut Scene , & OutputInfo) + 'static ,)
@@ -139,6 +140,7 @@ acanthus_wayland::Selection.mime_types: Vec < String >
 acanthus_wayland::Selection.text: Option < String >
 acanthus_wayland::Selection: struct [Clone, Debug, Default, Eq, PartialEq]
 acanthus_wayland::State: struct
+acanthus_wayland::State::scene_mut: fn scene_mut (& mut self , id : SurfaceId) -> Option < & mut Scene >
 acanthus_wayland::SystemClipboard: struct [Clone]
 acanthus_wayland::SystemClipboard::selection: fn selection (& self) -> Signal < Option < Selection > >
 acanthus_wayland::SystemClipboard::set_text: fn set_text (& self , text : & str)

@@ -5,6 +5,7 @@ mod complete;
 mod grammar;
 mod host;
 
+use acanthus_app::Actions;
 use acanthus_app::testing::{Headless, Script};
 use acanthus_markup::{Built, Diagnostic, Functions, Scope, Value, build, parse_all};
 use acanthus_runtime::Theme;
@@ -18,6 +19,10 @@ const USAGE: &str = "usage:
   acanthus check [--global NAME]... FILE...   parse and compile files without showing them
   acanthus fmt [--check] FILE...              re-indent files in place
   acanthus new FILE                           write a starter file
+  acanthus preview [--size WxH] [--reduced-motion] [--global NAME]... FILE
+                                              open a file in a window with live reload
+  acanthus run [-c NAME | -p PATH] [-n NAME] [--size WxH] [--reduced-motion]
+                                              run a configuration with live reload
   acanthus shot [--size WxH] [--scale S] [--script STEPS] [--time MS] [--reduced-motion] [--global NAME]... FILE OUT.png
                                               render a file offscreen to a picture
   acanthus where [NAME|DIR|FILE]              print the configuration file a name resolves to
@@ -33,7 +38,7 @@ const GUIDES: [(&str, &str); 2] =
 
 const TEMPLATE: &str = "acn 0\nSlider {\n    id: volume\n    width: 240\n    value: 0.5\n    on_moved: log(value)\n}\n";
 
-struct Declared(Vec<String>);
+pub(crate) struct Declared(pub(crate) Vec<String>);
 
 impl Scope for Declared {
     fn roots(&self) -> Vec<String> {
@@ -52,6 +57,8 @@ pub fn run(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> i32 {
         Some("check") => check(rest, out, err),
         Some("fmt") => fmt(rest, out, err),
         Some("new") => new(rest, out, err),
+        Some("preview") => preview(rest),
+        Some("run") => run_host(rest),
         Some("shot") => shot(rest, out, err),
         Some("docs") => docs(rest, out),
         Some("complete") => complete::run(rest, out),
@@ -148,13 +155,7 @@ fn shot(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i32
             "--script" => script = value("steps")?,
             "--scale" => scale = value("a number")?.parse().map_err(|_| "--scale needs a number")?,
             "--time" => time = value("milliseconds")?.parse().map_err(|_| "--time needs milliseconds")?,
-            "--size" => {
-                let v = value("WxH")?;
-                size = v
-                    .split_once('x')
-                    .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
-                    .ok_or("--size needs WxH")?;
-            }
+            "--size" => size = host::parse_size(&value("WxH")?)?,
             _ => files.push(a),
         }
     }
@@ -172,6 +173,54 @@ fn shot(args: &[String], out: &mut dyn Write, err: &mut dyn Write) -> Result<i32
     let run = headless.run(&mut scene, &script, time);
     run.image.save_png(png).map_err(|e| format!("{png}: {e}"))?;
     let _ = writeln!(out, "wrote {png} ({}x{})", run.image.width, run.image.height);
+    Ok(0)
+}
+
+fn preview(args: &[String]) -> Result<i32, String> {
+    let (mut globals, mut files) = (vec!["log".to_string()], Vec::new());
+    let (mut size, mut reduced_motion) = ((640u32, 480u32), false);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut value = |what: &str| it.next().cloned().ok_or_else(|| format!("{a} needs {what}"));
+        match a.as_str() {
+            "--global" => globals.push(value("a name")?),
+            "--reduced-motion" => reduced_motion = true,
+            "--size" => size = host::parse_size(&value("WxH")?)?,
+            _ if a.starts_with('-') => return Err(format!("unknown flag {a}")),
+            _ => files.push(a),
+        }
+    }
+    let [file] = files.as_slice() else { return Err("preview needs a file".into()) };
+    let path = std::path::PathBuf::from(file);
+    if !path.is_file() {
+        return Err(format!("no file at {}", path.display()));
+    }
+    if reduced_motion {
+        acanthus_anim::set_reduced_motion(true);
+    }
+    host::run_window(path, file, "acanthus.preview", size, globals, Actions::new("popup"))?;
+    Ok(0)
+}
+
+fn run_host(args: &[String]) -> Result<i32, String> {
+    let parsed = host::parse_run_args(args)?;
+    let home = config_home()?;
+    let path = host::resolve_config(&home, parsed.spec.as_deref())?;
+    let name = parsed.name.unwrap_or_else(|| host::DEFAULT_NAME.to_owned());
+    let runtime = runtime_dir()?;
+    let _registration =
+        host::Registration::create(&runtime, &name, &path).map_err(|e| format!("cannot register instance: {e}"))?;
+    if parsed.reduced_motion {
+        acanthus_anim::set_reduced_motion(true);
+    }
+    host::run_window(
+        path,
+        &format!("acanthus: {name}"),
+        "acanthus",
+        parsed.size,
+        vec!["log".to_string()],
+        Actions::new("popup"),
+    )?;
     Ok(0)
 }
 
@@ -385,6 +434,14 @@ mod tests {
         let (code, _, err) = exec(&["docs", "acn-spc"]);
         assert_eq!(code, 2);
         assert!(err.contains("acn-spec"));
+    }
+
+    #[test]
+    fn preview_and_run_validate_arguments_before_connecting() {
+        assert_eq!(exec(&["preview"]).0, 2);
+        assert_eq!(exec(&["preview", "/nonexistent/acanthus-preview.acn"]).0, 2);
+        assert_eq!(exec(&["run", "--bogus"]).0, 2);
+        assert_eq!(exec(&["run", "-p", "/nonexistent/acanthus-shell.acn"]).0, 2);
     }
 
     #[test]

@@ -147,6 +147,7 @@ impl AppHandle {
 }
 
 type VariantBuild = Box<dyn FnMut(&mut Scene, &OutputInfo)>;
+type UpdateHook = Box<dyn FnMut(&mut State)>;
 
 struct NewWindow {
     role: Role,
@@ -213,6 +214,7 @@ pub struct State {
     fonts: Fonts,
     images: ImageStore,
     clock: crate::clock::FrameClock,
+    on_update: Vec<UpdateHook>,
     exit: bool,
 }
 
@@ -284,6 +286,7 @@ impl App {
             fonts: Fonts::new(),
             images,
             clock: crate::clock::FrameClock::default(),
+            on_update: Vec::new(),
             exit: false,
             conn,
             qh,
@@ -416,7 +419,12 @@ impl App {
 
     /// Scene of a surface.
     pub fn scene_mut(&mut self, id: SurfaceId) -> Option<&mut Scene> {
-        self.state.surfaces.get_mut(id).map(|s| &mut s.scene)
+        self.state.scene_mut(id)
+    }
+
+    /// Calls `f` on every event-loop turn before surfaces repaint.
+    pub fn on_update(&mut self, f: impl FnMut(&mut State) + 'static) {
+        self.state.on_update.push(Box::new(f));
     }
 
     /// Calls `f` every `interval`.
@@ -471,6 +479,11 @@ impl App {
 }
 
 impl State {
+    /// Scene of a surface.
+    pub fn scene_mut(&mut self, id: SurfaceId) -> Option<&mut Scene> {
+        self.surfaces.get_mut(id).map(|s| &mut s.scene)
+    }
+
     fn create_wgpu_surface(
         &mut self,
         wl: &wl_surface::WlSurface,
@@ -497,6 +510,12 @@ impl State {
         if let Some(dt) = self.clock.step(acanthus_anim::is_active(), waiting, Instant::now()) {
             acanthus_anim::tick(dt);
         }
+        let mut hooks = std::mem::take(&mut self.on_update);
+        for hook in &mut hooks {
+            hook(self);
+        }
+        hooks.append(&mut self.on_update);
+        self.on_update = hooks;
         let inhibits: Vec<(SurfaceId, bool)> = self.handle.idle_inhibits.borrow_mut().drain(..).collect();
         for (surface, inhibit) in inhibits {
             self.apply_idle_inhibit(surface, inhibit);

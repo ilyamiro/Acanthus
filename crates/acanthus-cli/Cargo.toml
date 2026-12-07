@@ -15,6 +15,7 @@ acanthus-app.workspace = true
 acanthus-markup.workspace = true
 acanthus-runtime.workspace = true
 acanthus-scene.workspace = true
+acanthus-wayland.workspace = true
 acanthus-widgets.workspace = true
 rustix.workspace = true
 

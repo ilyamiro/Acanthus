@@ -6,6 +6,7 @@ All notable changes to the Acanthus engine crates. The policy is in `acanthus do
 
 ### Added
 
+- `acanthus preview [--size WxH] [--reduced-motion] [--global NAME]... FILE` and `acanthus run [-c NAME | -p PATH] [-n NAME] [--size WxH] [--reduced-motion]` open ACN files in a window with live reload (`Hot`), bound `Actions`, and instance registration in `$XDG_RUNTIME_DIR/acanthus/`; `App::on_update` and `State::scene_mut` expose an event-loop hook for surfaces.
 - ACN: a component with several child slots (`Tabs`: one panel per tab) takes child `i` in slot `i`; text-list props (`labels: ["A", "B"]`) can be set from markup. `Component::slots` (default: the root takes every child) is new.
 - `acanthus grammar vim|textmate` prints an editor highlighter generated from the widget registry; `Functions::names` lists the registered functions.
 - ACN ids declared inside a `Repeater` copy become `name_N`; inside the copy the plain name still resolves.

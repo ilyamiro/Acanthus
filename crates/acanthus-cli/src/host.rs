@@ -1,7 +1,15 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
+use acanthus_app::Actions;
+use acanthus_markup::{Functions, Hot, Value, bind_actions};
+use acanthus_runtime::Theme;
+use acanthus_wayland::{App, WindowConfig};
+use acanthus_widgets::standard_registry;
 use rustix::process::{Pid, Signal, kill_process, test_kill_process};
+
+use crate::Declared;
 
 pub(crate) const DEFAULT_NAME: &str = "default";
 const FILE: &str = "shell.acn";
@@ -48,6 +56,93 @@ pub(crate) fn list(dir: &Path) -> Vec<Instance> {
     }
     found.sort_by_key(|i| i.pid);
     found
+}
+
+pub(crate) struct Registration {
+    path: PathBuf,
+}
+
+impl Registration {
+    pub(crate) fn create(dir: &Path, name: &str, config: &Path) -> std::io::Result<Self> {
+        std::fs::create_dir_all(dir)?;
+        let path = dir.join(std::process::id().to_string());
+        let text = format!("name={name}\nconfig={}\n", config.display());
+        std::fs::write(&path, text)?;
+        Ok(Self { path })
+    }
+}
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.path);
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct RunArgs {
+    pub spec: Option<String>,
+    pub name: Option<String>,
+    pub size: (u32, u32),
+    pub reduced_motion: bool,
+}
+
+pub(crate) fn parse_size(value: &str) -> Result<(u32, u32), String> {
+    value
+        .split_once('x')
+        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+        .ok_or_else(|| "--size needs WxH".into())
+}
+
+pub(crate) fn parse_run_args(args: &[String]) -> Result<RunArgs, String> {
+    let mut parsed = RunArgs { spec: None, name: None, size: (640, 480), reduced_motion: false };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        let mut next = |what: &str| it.next().cloned().ok_or_else(|| format!("{a} needs {what}"));
+        match a.as_str() {
+            "-c" | "-p" => parsed.spec = Some(next("a configuration")?),
+            "-n" => parsed.name = Some(next("a name")?),
+            "--size" => parsed.size = parse_size(&next("WxH")?)?,
+            "--reduced-motion" => parsed.reduced_motion = true,
+            _ if a.starts_with('-') => return Err(format!("unknown flag {a}")),
+            _ if parsed.spec.is_none() => parsed.spec = Some(a.clone()),
+            _ => return Err(format!("unexpected argument {a}")),
+        }
+    }
+    Ok(parsed)
+}
+
+pub(crate) fn run_window(
+    path: PathBuf,
+    title: &str,
+    app_id: &str,
+    size: (u32, u32),
+    globals: Vec<String>,
+    actions: Rc<Actions>,
+) -> Result<(), String> {
+    let mut app = App::new().map_err(|e| e.to_string())?;
+    let theme = Theme::new();
+    let registry = Rc::new(standard_registry().with_colors(move |name| theme.role(name)));
+    let mut functions = Functions::standard();
+    functions.register("log", 1..=1, |_| Ok(Value::Null));
+    bind_actions(&mut functions, &actions);
+    let mut hot = Hot::new(path, registry, Rc::new(functions), Rc::new(Declared(globals)));
+    hot.watch(&app.loop_handle()).map_err(|e| e.to_string())?;
+    let mut config = WindowConfig::new(title);
+    config.app_id = app_id.to_owned();
+    config.size = size;
+    let (surface, _) = app
+        .window(config, |scene| {
+            let root = scene.root();
+            let _ = hot.poll(scene, root);
+        })
+        .map_err(|e| e.to_string())?;
+    app.on_update(move |state| {
+        if let Some(scene) = state.scene_mut(surface) {
+            let root = scene.root();
+            let _ = hot.poll(scene, root);
+        }
+    });
+    app.run().map_err(|e| e.to_string())
 }
 
 pub(crate) fn list_command(dir: &Path, out: &mut dyn Write) {
@@ -121,5 +216,29 @@ mod tests {
         child.wait().unwrap();
         assert!(list(dir.path()).is_empty());
         unregister(dir.path(), pid);
+    }
+
+    #[test]
+    fn registration_adds_the_current_process_and_cleans_up_on_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = PathBuf::from("/cfg/shell.acn");
+        let guard = Registration::create(dir.path(), "panel", &path).unwrap();
+        let entries = list(dir.path());
+        assert_eq!(entries, vec![Instance { pid: std::process::id(), name: "panel".into(), config: path }]);
+        drop(guard);
+        assert!(list(dir.path()).is_empty());
+    }
+
+    #[test]
+    fn run_args_parse_flags_and_reject_unknown_ones() {
+        let args = |xs: &[&str]| xs.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let parsed =
+            parse_run_args(&args(&["-c", "bar", "-n", "top", "--size", "800x40", "--reduced-motion"])).unwrap();
+        assert_eq!(
+            parsed,
+            RunArgs { spec: Some("bar".into()), name: Some("top".into()), size: (800, 40), reduced_motion: true }
+        );
+        assert!(parse_run_args(&args(&["--unknown"])).is_err());
+        assert!(parse_run_args(&args(&["--size", "bad"])).is_err());
     }
 }
