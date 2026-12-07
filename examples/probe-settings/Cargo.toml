@@ -1,0 +1,20 @@
+[package]
+name = "probe-settings"
+description = "E8.7 consumer readiness probe: floating-window settings app with 24 schema-generated markup pages, search, tabs, dialogs, selectors and portal file choosing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+acanthus-anim.workspace = true
+acanthus-app.workspace = true
+acanthus-core.workspace = true
+acanthus-markup.workspace = true
+acanthus-runtime.workspace = true
+acanthus-scene.workspace = true
+acanthus-services.workspace = true
+acanthus-wayland.workspace = true
+acanthus-widgets.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

@@ -1,0 +1,19 @@
+[package]
+name = "probe-desktop-widget"
+description = "E8.6 consumer readiness probe: background-layer desktop widget with drag/resize snap redactor and custom drawn graph"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+acanthus-anim.workspace = true
+acanthus-core.workspace = true
+acanthus-scene.workspace = true
+acanthus-wayland.workspace = true
+acanthus-widgets.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+acanthus-app.workspace = true

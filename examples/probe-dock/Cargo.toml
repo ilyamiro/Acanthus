@@ -1,0 +1,20 @@
+[package]
+name = "probe-dock"
+description = "E8.3 consumer readiness probe: dock with hover cascade, running indicators, edge trigger and xdg_popup context menu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+acanthus-anim.workspace = true
+acanthus-core.workspace = true
+acanthus-runtime.workspace = true
+acanthus-scene.workspace = true
+acanthus-wayland.workspace = true
+acanthus-widgets.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+acanthus-app.workspace = true

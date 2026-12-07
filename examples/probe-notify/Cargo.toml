@@ -1,0 +1,20 @@
+[package]
+name = "probe-notify"
+description = "E8.8 consumer readiness probe: notification server stack, DND, OSD and system tray with dbusmenu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+acanthus-anim.workspace = true
+acanthus-core.workspace = true
+acanthus-scene.workspace = true
+acanthus-services.workspace = true
+acanthus-wayland.workspace = true
+acanthus-widgets.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+acanthus-app.workspace = true

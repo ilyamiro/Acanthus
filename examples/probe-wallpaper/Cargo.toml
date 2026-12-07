@@ -1,0 +1,18 @@
+[package]
+name = "probe-wallpaper"
+description = "E8.5 consumer readiness probe: per-output image and video wallpaper engine with GPU shader transitions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+acanthus-anim.workspace = true
+acanthus-core.workspace = true
+acanthus-scene.workspace = true
+acanthus-wayland.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+acanthus-app.workspace = true

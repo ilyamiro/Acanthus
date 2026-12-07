@@ -1,0 +1,21 @@
+[package]
+name = "probe-lock"
+description = "E8.4 consumer readiness probe: standalone ext-session-lock binary with PAM, fingerprint signal and screencopy backdrop"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+acanthus-anim.workspace = true
+acanthus-core.workspace = true
+acanthus-runtime.workspace = true
+acanthus-scene.workspace = true
+acanthus-services.workspace = true
+acanthus-wayland.workspace = true
+acanthus-widgets.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+acanthus-app.workspace = true
