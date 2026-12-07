@@ -3,6 +3,26 @@
 version = 4
 
 [[package]]
+name = "acanthus"
+version = "0.1.0"
+dependencies = [
+ "acanthus-anim",
+ "acanthus-app",
+ "acanthus-color",
+ "acanthus-core",
+ "acanthus-dylib",
+ "acanthus-image",
+ "acanthus-io",
+ "acanthus-markup",
+ "acanthus-render",
+ "acanthus-runtime",
+ "acanthus-scene",
+ "acanthus-services",
+ "acanthus-wayland",
+ "acanthus-widgets",
+]
+
+[[package]]
 name = "acanthus-anim"
 version = "0.1.0"
 dependencies = [
@@ -67,6 +87,25 @@ dependencies = [
  "glam",
  "slotmap",
  "tracing",
+]
+
+[[package]]
+name = "acanthus-dylib"
+version = "0.1.0"
+dependencies = [
+ "acanthus-anim",
+ "acanthus-app",
+ "acanthus-color",
+ "acanthus-core",
+ "acanthus-image",
+ "acanthus-io",
+ "acanthus-markup",
+ "acanthus-render",
+ "acanthus-runtime",
+ "acanthus-scene",
+ "acanthus-services",
+ "acanthus-wayland",
+ "acanthus-widgets",
 ]
 
 [[package]]
@@ -1589,6 +1628,129 @@ name = "presser"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e8cf8e6a8aa66ce33f63993ffc4ea4271eb5b0530a9002db8455ea6050c77bfa"
+
+[[package]]
+name = "probe-bar"
+version = "0.1.0"
+dependencies = [
+ "acanthus-anim",
+ "acanthus-app",
+ "acanthus-core",
+ "acanthus-markup",
+ "acanthus-runtime",
+ "acanthus-scene",
+ "acanthus-services",
+ "acanthus-wayland",
+ "acanthus-widgets",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "probe-desktop-widget"
+version = "0.1.0"
+dependencies = [
+ "acanthus-anim",
+ "acanthus-app",
+ "acanthus-core",
+ "acanthus-scene",
+ "acanthus-wayland",
+ "acanthus-widgets",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "probe-dock"
+version = "0.1.0"
+dependencies = [
+ "acanthus-anim",
+ "acanthus-app",
+ "acanthus-core",
+ "acanthus-runtime",
+ "acanthus-scene",
+ "acanthus-wayland",
+ "acanthus-widgets",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "probe-lock"
+version = "0.1.0"
+dependencies = [
+ "acanthus-anim",
+ "acanthus-app",
+ "acanthus-core",
+ "acanthus-runtime",
+ "acanthus-scene",
+ "acanthus-services",
+ "acanthus-wayland",
+ "acanthus-widgets",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "probe-notify"
+version = "0.1.0"
+dependencies = [
+ "acanthus-anim",
+ "acanthus-app",
+ "acanthus-core",
+ "acanthus-scene",
+ "acanthus-services",
+ "acanthus-wayland",
+ "acanthus-widgets",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "probe-popups"
+version = "0.1.0"
+dependencies = [
+ "acanthus-anim",
+ "acanthus-app",
+ "acanthus-core",
+ "acanthus-markup",
+ "acanthus-runtime",
+ "acanthus-scene",
+ "acanthus-wayland",
+ "acanthus-widgets",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "probe-settings"
+version = "0.1.0"
+dependencies = [
+ "acanthus-anim",
+ "acanthus-app",
+ "acanthus-core",
+ "acanthus-markup",
+ "acanthus-runtime",
+ "acanthus-scene",
+ "acanthus-services",
+ "acanthus-wayland",
+ "acanthus-widgets",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "probe-wallpaper"
+version = "0.1.0"
+dependencies = [
+ "acanthus-anim",
+ "acanthus-app",
+ "acanthus-core",
+ "acanthus-scene",
+ "acanthus-wayland",
+ "tracing",
+ "tracing-subscriber",
+]
 
 [[package]]
 name = "proc-macro2"

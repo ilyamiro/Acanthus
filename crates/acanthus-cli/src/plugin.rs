@@ -1,10 +1,11 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
-use acanthus_app::{DisabledPlugins, discover_plugins};
+use acanthus_app::{DisabledPlugins, PluginManifest, discover_plugins};
 
 pub(crate) fn run(config_home: &Path, state_home: &Path, args: &[String], out: &mut dyn Write) -> Result<i32, String> {
-    let (sub, tail) = args.split_first().ok_or("plugin takes list, info, enable or disable")?;
+    let (sub, tail) = args.split_first().ok_or("plugin takes list, info, enable, disable or build")?;
     let mut search_dirs = vec![config_home.join("acanthus").join("plugins")];
     if let Ok(data_dirs) = std::env::var("XDG_DATA_DIRS") {
         for dir in data_dirs.split(':').filter(|s| !s.is_empty()) {
@@ -53,8 +54,67 @@ pub(crate) fn run(config_home: &Path, state_home: &Path, args: &[String], out: &
             let _ = writeln!(out, "disabled {name}");
             Ok(0)
         }
-        other => Err(format!("unknown plugin subcommand `{other}`, use list, info, enable or disable")),
+        "build" => build_plugin(tail, out),
+        other => Err(format!("unknown plugin subcommand `{other}`, use list, info, enable, disable or build")),
     }
+}
+
+fn build_plugin(args: &[String], out: &mut dyn Write) -> Result<i32, String> {
+    let mut dir = PathBuf::from(".");
+    let mut release = true;
+    let mut out_dir: Option<PathBuf> = None;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--dev" => release = false,
+            "--out" => out_dir = Some(PathBuf::from(it.next().ok_or("--out needs a directory")?)),
+            other if other.starts_with('-') => return Err(format!("unknown flag `{other}`")),
+            other => dir = PathBuf::from(other),
+        }
+    }
+    let manifest = PluginManifest::from_dir(&dir).map_err(|e| e.to_string())?;
+    let cargo_toml = dir.join("Cargo.toml");
+    if !cargo_toml.is_file() {
+        return Err(format!("no Cargo.toml in {}", dir.display()));
+    }
+    let mut cmd = Command::new("cargo");
+    cmd.arg("build").arg("--manifest-path").arg(&cargo_toml);
+    if release {
+        cmd.arg("--release");
+    }
+    let status = cmd.status().map_err(|e| format!("failed to run cargo: {e}"))?;
+    if !status.success() {
+        return Err(format!("cargo build failed with status {}", status));
+    }
+    let profile = if release { "release" } else { "debug" };
+    let lib_name = manifest.library_filename();
+    let built = find_built_library(&dir, profile, &lib_name)
+        .ok_or_else(|| format!("built library `{lib_name}` not found under target/{profile}"))?;
+    let dest_dir = out_dir.unwrap_or_else(|| dir.clone());
+    std::fs::create_dir_all(&dest_dir).map_err(|e| e.to_string())?;
+    let dest = dest_dir.join(&lib_name);
+    if built != dest {
+        std::fs::copy(&built, &dest).map_err(|e| format!("copy {} to {}: {e}", built.display(), dest.display()))?;
+    }
+    if dest_dir != dir {
+        let _ = std::fs::copy(dir.join("plugin.toml"), dest_dir.join("plugin.toml"));
+    }
+    let _ = writeln!(out, "built {} -> {}", manifest.name, dest.display());
+    Ok(0)
+}
+
+fn find_built_library(dir: &Path, profile: &str, lib_name: &str) -> Option<PathBuf> {
+    let mut cur = dir.canonicalize().ok()?;
+    for _ in 0..4 {
+        let candidate = cur.join("target").join(profile).join(lib_name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+        if !cur.pop() {
+            break;
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -91,5 +151,9 @@ mod tests {
         let mut out = Vec::new();
         assert_eq!(run(&cfg, &state, &["list".into()], &mut out).unwrap(), 0);
         assert!(String::from_utf8(out).unwrap().contains("demo\t0.1.0\tenabled"));
+
+        let mut out = Vec::new();
+        let err = run(&cfg, &state, &["build".into(), pdir.display().to_string()], &mut out).unwrap_err();
+        assert!(err.contains("no Cargo.toml"));
     }
 }

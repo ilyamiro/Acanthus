@@ -1,0 +1,10 @@
+name = "example-plugin"
+version = "0.1.0"
+acanthus = "0.1.0"
+description = "Example native Acanthus plugin that draws a badge widget and updates host signals"
+requires = []
+
+[exports]
+components = ["Badge"]
+services = ["Ticker"]
+actions = ["ping"]

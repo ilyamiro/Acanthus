@@ -1,0 +1,8 @@
+name = "panic-plugin"
+version = "0.1.0"
+acanthus = "0.1.0"
+description = "Containment test fixture plugin"
+requires = []
+
+[exports]
+actions = ["boom", "abort"]

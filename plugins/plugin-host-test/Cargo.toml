@@ -1,0 +1,10 @@
+[package]
+name = "plugin-host-test"
+description = "Shared-mode host verifier proving dylib plugin loading, shared state and panic containment"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+acanthus = { path = "../../crates/acanthus", features = ["dynamic"] }
+libloading = "0.8.9"

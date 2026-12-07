@@ -1,0 +1,26 @@
+[package]
+name = "acanthus"
+description = "Facade crate re-exporting the Acanthus Wayland toolkit and opt-in shared plugin linking"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+dynamic = ["dep:acanthus-dylib"]
+
+[dependencies]
+acanthus-anim.workspace = true
+acanthus-app.workspace = true
+acanthus-color.workspace = true
+acanthus-core.workspace = true
+acanthus-dylib = { workspace = true, optional = true }
+acanthus-image.workspace = true
+acanthus-io.workspace = true
+acanthus-markup.workspace = true
+acanthus-render.workspace = true
+acanthus-runtime.workspace = true
+acanthus-scene.workspace = true
+acanthus-services.workspace = true
+acanthus-wayland.workspace = true
+acanthus-widgets.workspace = true

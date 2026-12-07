@@ -15,12 +15,23 @@ members = [
     "crates/acanthus-app",
     "crates/acanthus-markup",
     "crates/acanthus-cli",
+    "crates/acanthus-dylib",
+    "crates/acanthus",
     "examples/hello-bar",
     "examples/hello-popup",
     "examples/hello-widget",
     "examples/notes",
+    "examples/probe-bar",
+    "examples/probe-popups",
+    "examples/probe-dock",
+    "examples/probe-lock",
+    "examples/probe-wallpaper",
+    "examples/probe-desktop-widget",
+    "examples/probe-settings",
+    "examples/probe-notify",
     "xtask",
 ]
+exclude = ["plugins"]
 
 [workspace.package]
 version = "0.1.0"
@@ -43,6 +54,8 @@ acanthus-widgets = { path = "crates/acanthus-widgets" }
 acanthus-app = { path = "crates/acanthus-app" }
 acanthus-markup = { path = "crates/acanthus-markup" }
 acanthus-cli = { path = "crates/acanthus-cli" }
+acanthus-dylib = { path = "crates/acanthus-dylib" }
+acanthus = { path = "crates/acanthus" }
 
 wgpu = { version = "30.0.1", default-features = false, features = ["vulkan", "wgsl", "std"] }
 smithay-client-toolkit = { version = "0.21.1", default-features = false, features = ["calloop", "xkbcommon"] }

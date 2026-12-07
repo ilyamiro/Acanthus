@@ -2,13 +2,25 @@
 set -u
 cd "$(dirname "$0")/.."
 mode=full
+plugins=0
 pkgs=()
 for arg in "$@"; do
   case "$arg" in
     --full) mode=full ;;
+    --plugins) plugins=1 ;;
     *) mode=quick; pkgs+=("-p" "$arg") ;;
   esac
 done
+if [ "$plugins" -eq 1 ]; then
+  if out=$(nix-shell --run "cargo build --manifest-path plugins/Cargo.toml && cargo run --manifest-path plugins/Cargo.toml --bin plugin-host-test" 2>&1); then
+    echo "$out" | tail -5
+    exit 0
+  else
+    echo "FAIL  plugins"
+    echo "$out" | tail -40
+    exit 1
+  fi
+fi
 scope=(--workspace)
 [ "${#pkgs[@]}" -gt 0 ] && scope=("${pkgs[@]}")
 fail=0

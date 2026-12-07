@@ -37,8 +37,8 @@ const USAGE: &str = "usage:
                                               collect a sanitised Markdown performance report
   acanthus ipc show|call|prop [--pid PID | -n NAME] ...
                                               inspect or invoke IPC on a running instance
-  acanthus plugin list|info|enable|disable [NAME]
-                                              inspect or toggle installed native plugins
+  acanthus plugin list|info|enable|disable|build [NAME|DIR]
+                                              inspect, toggle or build native plugins
   acanthus grammar vim|textmate|tree-sitter|tree-sitter-highlights
                                               print an editor grammar or queries generated from the registry
   acanthus complete FILE LINE COLUMN          list components or props that fit at a position

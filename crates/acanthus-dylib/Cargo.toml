@@ -1,0 +1,24 @@
+[package]
+name = "acanthus-dylib"
+description = "Shared dynamic library bundling the Acanthus engine crates for native plugins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["dylib"]
+
+[dependencies]
+acanthus-anim.workspace = true
+acanthus-app.workspace = true
+acanthus-color.workspace = true
+acanthus-core.workspace = true
+acanthus-image.workspace = true
+acanthus-io.workspace = true
+acanthus-markup.workspace = true
+acanthus-render.workspace = true
+acanthus-runtime.workspace = true
+acanthus-scene.workspace = true
+acanthus-services.workspace = true
+acanthus-wayland.workspace = true
+acanthus-widgets.workspace = true

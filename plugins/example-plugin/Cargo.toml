@@ -1,0 +1,12 @@
+[package]
+name = "example-plugin"
+description = "Example native Acanthus plugin exporting a badge widget, service and shared signal bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["dylib"]
+
+[dependencies]
+acanthus = { path = "../../crates/acanthus", features = ["dynamic"] }
