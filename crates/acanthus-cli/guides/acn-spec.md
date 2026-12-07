@@ -1,8 +1,8 @@
 # ACN syntax specification, version 0
 
-ACN is the markup of Acanthus. A `.acn` file describes a tree of components and compiles to the same builder calls as the Rust API. The syntax stays close to QML so that porting is mechanical. There is no scripting: values are expressions of a small typed language with a whitelist of functions.
+ACN is the declarative markup language of Acanthus. A `.acn` file describes a tree of components and compiles directly to the same `Component` builder calls and reactive `Effect` bindings as the Rust API. The syntax stays close to QML so porting is mechanical. There is no scripting: values are expressions of a small typed language with a whitelisted function table.
 
-The version of a file is its first statement, `acn 0`. A file without it is read as the current version. A reader rejects a newer version with a located error.
+The version of a file is its first statement, `acn 0`. A file without it is read as version 0. A reader rejects a newer version with a located error. Stability and deprecation rules are defined in `acn-stability`.
 
 ## Lexical rules
 
@@ -28,20 +28,32 @@ member    = "id" ":" ident
           | component
 ```
 
-- `id: name` gives the component a name that expressions can use as a path root.
-- `property name: expr` declares a value that any expression in the file reads by its bare name; names are unique per file.
-- `on_event: expr` binds an event, named like the component's event prop (`on_click`, `on_moved`); the expression is evaluated when the event fires and is normally a call (`on_click: action("popup.toggle")`). A handler of an event with an argument (number, bool or index) reads it as `value`.
-- `Behavior on prop { Tween { duration: 200 } }` animates changes of `prop` (maps to `Node::animate`).
-- `Repeater { count: N  Child { ... } }` expands at compile time into `N` copies of its child components (`N` is a whole number from 0 to 1000 and may use an outer `index`); inside the copies `index` is the copy number from 0. An id declared inside a copy becomes `name_N` (`N` the copy number, `item_2` from outside); inside the copy the plain `name` still works.
-- A component with several child slots (`Tabs` has one panel per tab) takes child `i` in slot `i`; a text-list prop such as `labels: ["A", "B"]` keeps its item count after the first evaluation.
-- Any other `name: expr` sets a property of the component. The expression re-evaluates when a signal it reads changes.
+- `id: name` gives the component a name that expressions can use as a path root (`name.prop`).
+- `property name: expr` declares a reactive value that any expression in the file reads by its bare name; names are unique per file.
+- `on_event: expr` binds an event matching the component's event prop (`on_click`, `on_toggle`, `on_moved`, `on_select`, `on_change`, `on_close`); the expression is evaluated when the event fires and is normally a call (`on_click: action("popup")`). Handlers carrying an event payload (number, bool, text or index) read it as `value`.
+- `Behavior on prop { Tween { duration: 200; easing: "OutCubic" } }` and `Behavior on prop { Spring { spring: 3.0; damping: 0.25; mass: 1.0 } }` animate changes of `prop` (mapping to `Node::animate` on `x`, `y`, `width`, `height`, `opacity`, `scale`, `rotation`, `color`, `radius`, `border_width`, and `border_color`). Easing names match Qt (`Linear`, `InOutQuad`, `OutCubic`, `OutQuint`, `OutBack`, etc.) with did-you-mean diagnostics on typos.
+- `Repeater { count: expr  Child { ... } }` supports both static and dynamic repetition:
+  - Constant integer counts (`0..=1000`, which may reference an outer `index`) expand at compile time; inside each copy `index` is the 0-based copy number, and an `id: item` becomes `item_N` from outside while remaining `item` inside the copy.
+  - Reactive integer or list expressions mount dynamically through `Scene::repeater`, creating and cleaning up copies automatically as the signal changes.
+- Multi-slot containers (`Component::slots`) route child `i` into slot `i` (`Tabs` puts child `i` in panel `i`; `Dialog` puts children in its body column; `PopupFrame` mounts children inside its morphing card). Text-list props (`labels: ["A", "B"]`) fix their slot count on first evaluation.
+- Any other `name: expr` sets a property of the component. Expressions re-evaluate reactively whenever a signal they read changes. Unspecified themed colours and scaled spacing/radius props take their defaults from `Theme` and `Tokens`.
 
-## Expressions
+## Standard components
+
+The standard widget registry (`acanthus_widgets::standard_registry()`) provides 31 components:
+
+- Scene primitives: `Item`, `Rect`, `Text`, `Column`, `Row`.
+- Controls and containers: `Chart`, `Checkbox`, `Dialog`, `Dropdown`, `FluidWave`, `IconButton`, `Marquee`, `Menu`, `NumberSelector`, `PopupFrame`, `ProgressBar`, `RadioGroup`, `ScrollBar`, `SearchField`, `Slider`, `Sparkline`, `Spinner`, `Switch`, `Tabs`, `TextArea`, `TimeSelector`, `Toggle`, `Tooltip`, `Video`, `WallpaperBlur`, `WaveSeek`.
+
+## Expressions and functions
 
 Precedence from loosest to tightest: `? :`, `||`, `&&`, `== !=`, `< <= > >=`, `+ -`, `* / %`, unary `- !`, postfix call `f(a, b)`, index `a[i]` and path `a.b.c`. `+` joins two texts and adds two numbers; every other mix of types is an error. `&&` and `||` short-circuit.
 
-Values: number, text, bool, colour, list and null. A path resolves against the ids (`id.prop` reads a number, text, bool, colour or index prop), the declared properties, then the globals the host registers (`theme`, services). Calls resolve against the function whitelist: the built-ins `min max clamp abs round floor ceil mix len` plus the functions the host registers (`t`, `fmt_time`, `action`). Every path and function name is checked before the file runs; an unknown one is a located error with the nearest known name.
+Values: number, text, bool, colour, list and null. A path resolves against ids (`id.prop`), declared `property` names, then host globals (services, theme, state). Calls resolve against the function whitelist:
 
-## Diagnostics
+- Built-ins: `min`, `max`, `clamp`, `abs`, `round`, `floor`, `ceil`, `mix`, `len`, `fmt_time`.
+- Standard host bindings: `t(key)` (`bind_i18n`, literal keys verified against the loaded language catalogue at compile time) and `action(command, target?, extra?)` (`bind_actions`, literal names verified against registered actions and verbs at compile time).
 
-Every error has `file:line:col`, a message and a caret line. A misspelt word reports the nearest known word: `did you mean `color`?`.
+## Diagnostics and recovery
+
+`parse_all` recovers across invalid members to report multiple syntax errors in source order. Every syntax, name, type, arity, and literal-argument error includes `file:line:col`, a message, a caret underline, and the nearest known symbol (`did you mean \`color\`?`) when a name is misspelt.

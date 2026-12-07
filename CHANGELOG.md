@@ -6,6 +6,10 @@ All notable changes to the Acanthus engine crates. The policy is in `acanthus do
 
 ### Added
 
+- Consumer readiness probes `examples/probe-visualiser` (E8.9: `VisualizerBars`/`VisualizerWave` audio spectrum shaders and interactive 10-band canvas equalizer curve editor) and `examples/probe-composite` (E8.11: composite shell combining all probe categories verified against section 8 memory, thread, frame, and 600 ms UI-stall budgets).
+- Migration guide `docs/migration-from-quickshell.md` (E8.10) with QML/Quickshell to `.acn`/Acanthus mapping tables, data-directory compatibility rules, and two mechanically ported real QML components verified by view tests in `crates/acanthus-markup/tests/migration_port.rs`.
+- Complete engine documentation book in `docs/engine/` (E7.5): index, architecture, reactive core, scene and layout, animation, rendering, surfaces, services, writing a module, writing a widget, and markup/CLI host, plus finalized `acn 0` specification (`crates/acanthus-cli/guides/acn-spec.md`, E6.4).
+- `acanthus-cli`: `acanthus run` now discovers, topologically orders, and loads native plugins through `PluginLoader` while enforcing `evaluate_startup_policy` (two-strikes auto-disable and automatic/manual `--safe-mode`, E6.13).
 - `acanthus` facade crate (opt-in `dynamic` feature) and `acanthus-dylib` shared library crate for native same-toolchain `dylib` plugins, out-of-workspace plugin fixtures (`plugins/example-plugin`, `plugins/panic-plugin`, `plugins/plugin-host-test`), `acanthus plugin build`, and `scripts/check.sh --plugins` proving live dynamic loading, shared `Signal`/`Scene`/`CURRENT_PLUGIN` across `.so`, caught unwind quarantine, and fatal `SIGABRT` crash reporting.
 - `acanthus-core` & `acanthus-scene`: zero-dependency `cargo bench` suites (`reactive_bench`, `scene_bench`), `cargo xtask baseline`, and recorded initial baselines in `docs/baselines.md`.
 - Consumer readiness probes `examples/probe-{bar,popups,dock,lock,wallpaper,desktop-widget,settings,notify}` covering E8.1–E8.8 with unit and headless GPU verification tests.
