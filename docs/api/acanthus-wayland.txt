@@ -125,6 +125,7 @@ acanthus_wayland::PopupConfig::grab: fn grab (self , grab : bool) -> Self
 acanthus_wayland::PopupConfig::gravity: fn gravity (self , gravity : PopupEdge) -> Self
 acanthus_wayland::PopupConfig::new: fn new (anchor_rect : (i32 , i32 , i32 , i32) , size : (u32 , u32)) -> Self
 acanthus_wayland::PopupConfig::offset: fn offset (self , x : i32 , y : i32) -> Self
+acanthus_wayland::PopupConfig::with_margin: fn with_margin (self , margin : (i32 , i32 , i32 , i32)) -> Self
 acanthus_wayland::PopupEdge: enum [Clone, Copy, Debug, Default, Eq, PartialEq]
 acanthus_wayland::PopupEdge::Bottom: variant 
 acanthus_wayland::PopupEdge::BottomLeft: variant 

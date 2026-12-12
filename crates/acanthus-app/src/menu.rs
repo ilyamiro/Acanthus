@@ -25,6 +25,40 @@ pub fn submenu_popup(parent_width: i32, row_top: i32, row_height: i32, size: (u3
         .grab(true)
 }
 
+/// Computes the `(left, top, right, bottom)` logical margin needed around a popup card so a
+/// shadow of `shadow_blur` (falling `shadow_blur / 3` below) and an open/close `slide` travel fit
+/// inside the `xdg_popup` surface without clipping.
+pub fn animation_margin(shadow_blur: f32, slide: f32) -> (i32, i32, i32, i32) {
+    let blur = shadow_blur.max(0.0);
+    let slide = slide.max(0.0);
+    let side = blur.ceil() as i32;
+    let top = (blur + slide).ceil() as i32;
+    let bottom = (blur + blur / 3.0 + slide).ceil() as i32;
+    (side, top, side, bottom)
+}
+
+/// A context menu sized to `content_size` plus `margin`, anchored so the menu body at
+/// `(margin.0, margin.1)` aligns directly below `anchor`.
+pub fn context_popup_padded(
+    anchor: (i32, i32, i32, i32),
+    content_size: (u32, u32),
+    margin: (i32, i32, i32, i32),
+) -> PopupConfig {
+    context_popup(anchor, content_size).with_margin(margin)
+}
+
+/// A submenu sized to `content_size` plus `margin`, anchored so its first row aligns with the
+/// parent row at `row_top`.
+pub fn submenu_popup_padded(
+    parent_width: i32,
+    row_top: i32,
+    row_height: i32,
+    content_size: (u32, u32),
+    margin: (i32, i32, i32, i32),
+) -> PopupConfig {
+    submenu_popup(parent_width, row_top, row_height, content_size).with_margin(margin)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -49,5 +83,17 @@ mod tests {
         assert!(config.grab);
         assert!(config.adjustment.contains(ConstraintAdjustment::FlipX));
         assert!(!config.adjustment.contains(ConstraintAdjustment::FlipY));
+    }
+
+    #[test]
+    fn padded_popups_add_animation_and_shadow_margin_without_shifting_content() {
+        let margin = animation_margin(18.0, 8.0);
+        assert_eq!(margin, (18, 26, 18, 32));
+        let ctx = context_popup_padded((10, 0, 24, 24), (160, 200), margin);
+        assert_eq!(ctx.size, (196, 258));
+        assert_eq!(ctx.offset, (-18, -26));
+        let sub = submenu_popup_padded(180, 36, 28, (140, 90), margin);
+        assert_eq!(sub.size, (176, 148));
+        assert_eq!(sub.offset, (-18, -SUBMENU_OVERLAP - 26));
     }
 }

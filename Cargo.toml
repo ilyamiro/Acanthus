@@ -20,6 +20,7 @@ members = [
     "examples/hello-bar",
     "examples/hello-popup",
     "examples/hello-widget",
+    "examples/multi-window",
     "examples/notes",
     "examples/probe-bar",
     "examples/probe-popups",

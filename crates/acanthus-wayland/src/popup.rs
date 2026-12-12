@@ -125,6 +125,21 @@ impl PopupConfig {
     pub fn clear(self, clear: Color) -> Self {
         PopupConfig { clear, ..self }
     }
+
+    /// Expands the popup surface by `(left, top, right, bottom)` logical pixels for shadows or
+    /// enter/exit animations and shifts `offset` by `(-left, -top)` so content placed at
+    /// `(left, top)` stays aligned with the original anchor position.
+    pub fn with_margin(self, margin: (i32, i32, i32, i32)) -> Self {
+        let (left, top, right, bottom) = (margin.0.max(0), margin.1.max(0), margin.2.max(0), margin.3.max(0));
+        PopupConfig {
+            size: (
+                self.size.0.saturating_add((left + right) as u32),
+                self.size.1.saturating_add((top + bottom) as u32),
+            ),
+            offset: (self.offset.0 - left, self.offset.1 - top),
+            ..self
+        }
+    }
 }
 
 #[cfg(test)]
@@ -143,5 +158,12 @@ mod tests {
         let config = PopupConfig::new((0, 0, 10, 10), (100, 50));
         assert!(config.adjustment.contains(ConstraintAdjustment::SlideX | ConstraintAdjustment::FlipY));
         assert!(!config.grab);
+    }
+
+    #[test]
+    fn margin_expands_surface_and_shifts_offset() {
+        let config = PopupConfig::new((10, 20, 30, 24), (160, 120)).offset(2, -4).with_margin((12, 8, 12, 20));
+        assert_eq!(config.size, (184, 148));
+        assert_eq!(config.offset, (-10, -12));
     }
 }

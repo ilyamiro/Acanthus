@@ -22,6 +22,7 @@ pub mod switch;
 pub mod tabs;
 pub mod text_area;
 pub mod timing;
+pub mod titlebar;
 pub mod toggle;
 pub mod tooltip;
 pub mod video;
@@ -59,6 +60,7 @@ pub fn standard_registry() -> component::Registry {
     registry.register(selector::NumberSelectorComponent);
     registry.register(selector::TimeSelectorComponent);
     registry.register(text_area::TextAreaComponent);
+    registry.register(titlebar::TitleBarComponent);
     registry.register(video::VideoComponent);
     registry.register(wallpaper_blur::WallpaperBlurComponent);
     registry.register(wave::WaveSeekComponent);
@@ -99,6 +101,7 @@ mod tests {
                 "Text",
                 "TextArea",
                 "TimeSelector",
+                "TitleBar",
                 "Toggle",
                 "Tooltip",
                 "Video",
