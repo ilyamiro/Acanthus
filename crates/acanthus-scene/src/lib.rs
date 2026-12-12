@@ -30,7 +30,7 @@ pub use cosmic_text::CacheKey;
 pub use display::{
     Clip, Glyph, ImageDraw, LayerBegin, LayerFx, LayerShadowFx, Primitive, Quad, ShaderDraw, ShapeClip, opaque_rects,
 };
-pub use drag::{DragData, DragOffer, DragSource, DropAction, DropActions, DropArea, DropEvent};
+pub use drag::{DragAxis, DragData, DragHandler, DragOffer, DragSource, DropAction, DropActions, DropArea, DropEvent};
 pub use dynamic::{Item, Loader, Repeater};
 pub use flick::{BoundsBehavior, FlickDirection, Flickable};
 pub use input::{MouseArea, MouseButton, ScrollDelta};

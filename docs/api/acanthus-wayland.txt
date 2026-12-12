@@ -1,7 +1,9 @@
 acanthus_wayland::App: struct
 acanthus_wayland::App::after: fn after (& self , delay : Duration , f : impl FnOnce () + 'static) -> Result < () , AppError >
 acanthus_wayland::App::can_capture: fn can_capture (& self) -> bool
+acanthus_wayland::App::can_capture_toplevel: fn can_capture_toplevel (& self) -> bool
 acanthus_wayland::App::capture: fn capture (& mut self , output : & OutputInfo , config : crate :: capture :: CaptureConfig ,) -> Result < crate :: capture :: Capture , crate :: capture :: CaptureError >
+acanthus_wayland::App::capture_toplevel: fn capture_toplevel (& mut self , toplevel : & wayland_protocols :: ext :: foreign_toplevel_list :: v1 :: client :: ext_foreign_toplevel_handle_v1 :: ExtForeignToplevelHandleV1 , config : crate :: capture :: CaptureConfig ,) -> Result < crate :: capture :: Capture , crate :: capture :: CaptureError >
 acanthus_wayland::App::clipboard: fn clipboard (& self) -> SystemClipboard
 acanthus_wayland::App::close_surface: fn close_surface (& mut self , id : SurfaceId)
 acanthus_wayland::App::every: fn every (& self , interval : Duration , mut f : impl FnMut () + 'static) -> Result < () , AppError >
@@ -38,14 +40,17 @@ acanthus_wayland::AppHandle: struct [Clone, Default]
 acanthus_wayland::AppHandle::open_popup: fn open_popup (& self , parent : SurfaceId , config : PopupConfig , build : impl FnOnce (& mut Scene) + 'static)
 acanthus_wayland::AppHandle::set_idle_inhibit: fn set_idle_inhibit (& self , surface : SurfaceId , inhibit : bool)
 acanthus_wayland::AppHandle::start_drag: fn start_drag (& self , surface : SurfaceId , data : DragData , actions : DropActions) -> Signal < DragOutcome >
+acanthus_wayland::AppHandle::start_drag_with_icon: fn start_drag_with_icon (& self , surface : SurfaceId , data : DragData , actions : DropActions , icon : Option < DragIcon > ,) -> Signal < DragOutcome >
 acanthus_wayland::AppHandle::unlock: fn unlock (& self)
 acanthus_wayland::AppHandle::window_command: fn window_command (& self , surface : SurfaceId , command : WindowCommand)
 acanthus_wayland::Capture.frame: Signal < Option < Arc < Decoded > > >
 acanthus_wayland::Capture.state: Signal < CaptureState >
+acanthus_wayland::Capture.transport: Signal < CaptureTransport >
 acanthus_wayland::Capture: struct
 acanthus_wayland::CaptureConfig.cursor: bool
 acanthus_wayland::CaptureConfig.live: bool
 acanthus_wayland::CaptureConfig.max_fps: u32
+acanthus_wayland::CaptureConfig.prefer_dmabuf: bool
 acanthus_wayland::CaptureConfig: struct [Clone, Copy, Debug, Eq, PartialEq]
 acanthus_wayland::CaptureError: enum [Clone, Copy, Debug, Eq, PartialEq, thiserror :: Error]
 acanthus_wayland::CaptureError::Unsupported: variant 
@@ -54,10 +59,17 @@ acanthus_wayland::CaptureState::Done: variant
 acanthus_wayland::CaptureState::Failed: variant (String)
 acanthus_wayland::CaptureState::Starting: variant 
 acanthus_wayland::CaptureState::Streaming: variant 
+acanthus_wayland::CaptureTransport: enum [Clone, Copy, Debug, Default, Eq, PartialEq]
+acanthus_wayland::CaptureTransport::DmabufAdvertised: variant 
+acanthus_wayland::CaptureTransport::Shm: variant 
 acanthus_wayland::Decorations: enum [Clone, Copy, Debug, Default, Eq, PartialEq]
 acanthus_wayland::Decorations::Client: variant 
 acanthus_wayland::Decorations::None: variant 
 acanthus_wayland::Decorations::Server: variant 
+acanthus_wayland::DragIcon.height: u32
+acanthus_wayland::DragIcon.rgba: Vec < u8 >
+acanthus_wayland::DragIcon.width: u32
+acanthus_wayland::DragIcon: struct [Clone, Debug, Eq, PartialEq]
 acanthus_wayland::DragOutcome: enum [Clone, Copy, Debug, Eq, PartialEq]
 acanthus_wayland::DragOutcome::Cancelled: variant 
 acanthus_wayland::DragOutcome::Dropped: variant (DropAction)
@@ -148,12 +160,21 @@ acanthus_wayland::ResizeEdge::Top: variant
 acanthus_wayland::ResizeEdge::TopLeft: variant 
 acanthus_wayland::ResizeEdge::TopRight: variant 
 acanthus_wayland::Selection.mime_types: Vec < String >
+acanthus_wayland::Selection.payloads: Vec < (String , Vec < u8 >) >
 acanthus_wayland::Selection.text: Option < String >
 acanthus_wayland::Selection: struct [Clone, Debug, Default, Eq, PartialEq]
+acanthus_wayland::Selection::bytes: fn bytes (& self , mime : & str) -> Option < & [u8] >
 acanthus_wayland::State: struct
 acanthus_wayland::State::scene_mut: fn scene_mut (& mut self , id : SurfaceId) -> Option < & mut Scene >
 acanthus_wayland::SystemClipboard: struct [Clone]
+acanthus_wayland::SystemClipboard::primary_selection: fn primary_selection (& self) -> Signal < Option < Selection > >
+acanthus_wayland::SystemClipboard::primary_text: fn primary_text (& self) -> String
 acanthus_wayland::SystemClipboard::selection: fn selection (& self) -> Signal < Option < Selection > >
+acanthus_wayland::SystemClipboard::set_entries: fn set_entries (& self , entries : Vec < (String , Vec < u8 >) >)
+acanthus_wayland::SystemClipboard::set_mime: fn set_mime (& self , mime : & str , bytes : Vec < u8 >)
+acanthus_wayland::SystemClipboard::set_primary_entries: fn set_primary_entries (& self , entries : Vec < (String , Vec < u8 >) >)
+acanthus_wayland::SystemClipboard::set_primary_mime: fn set_primary_mime (& self , mime : & str , bytes : Vec < u8 >)
+acanthus_wayland::SystemClipboard::set_primary_text: fn set_primary_text (& self , text : & str)
 acanthus_wayland::SystemClipboard::set_text: fn set_text (& self , text : & str)
 acanthus_wayland::SystemClipboard::text: fn text (& self) -> String
 acanthus_wayland::WindowCommand: enum [Clone, Debug, PartialEq]

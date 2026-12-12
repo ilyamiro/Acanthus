@@ -55,6 +55,7 @@ pub fn standard_registry() -> component::Registry {
     registry.register(popup_frame::PopupFrameComponent);
     registry.register(progress::ProgressBarComponent);
     registry.register(progress::SpinnerComponent);
+    registry.register(screencopy::ScreencopyViewComponent);
     registry.register(scrollbar::ScrollBarComponent);
     registry.register(search_field::SearchFieldComponent);
     registry.register(selector::NumberSelectorComponent);
@@ -91,6 +92,7 @@ mod tests {
                 "RadioGroup",
                 "Rect",
                 "Row",
+                "ScreencopyView",
                 "ScrollBar",
                 "SearchField",
                 "Slider",

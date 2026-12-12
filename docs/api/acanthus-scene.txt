@@ -94,6 +94,10 @@ acanthus_scene::CursorShape::ResizeHorizontal: variant
 acanthus_scene::CursorShape::ResizeVertical: variant 
 acanthus_scene::CursorShape::Text: variant 
 acanthus_scene::CursorShape::Wait: variant 
+acanthus_scene::DragAxis: enum [Clone, Copy, Debug, Default, Eq, PartialEq]
+acanthus_scene::DragAxis::Both: variant 
+acanthus_scene::DragAxis::X: variant 
+acanthus_scene::DragAxis::Y: variant 
 acanthus_scene::DragData: struct [Clone, Debug, Default, Eq, PartialEq]
 acanthus_scene::DragData::as_text: fn as_text (& self) -> Option < String >
 acanthus_scene::DragData::get: fn get (& self , mime : & str) -> Option < & [u8] >
@@ -104,6 +108,16 @@ acanthus_scene::DragData::text: fn text (text : & str) -> DragData
 acanthus_scene::DragData::uri_list: fn uri_list < S : AsRef < str > > (uris : & [S]) -> DragData
 acanthus_scene::DragData::uris: fn uris (& self) -> Vec < String >
 acanthus_scene::DragData::with: fn with (mut self , mime : & str , bytes : impl Into < Rc < [u8] > >) -> DragData
+acanthus_scene::DragHandler.active: Signal < bool >
+acanthus_scene::DragHandler.translation: Signal < Vec2 >
+acanthus_scene::DragHandler: struct
+acanthus_scene::DragHandler::axis: fn axis (mut self , axis : DragAxis) -> DragHandler
+acanthus_scene::DragHandler::new: fn new (x : Signal < f32 > , y : Signal < f32 >) -> DragHandler
+acanthus_scene::DragHandler::on_changed: fn on_changed (mut self , f : impl FnMut (Vec2) + 'static) -> DragHandler
+acanthus_scene::DragHandler::target_self: fn target_self () -> DragHandler
+acanthus_scene::DragHandler::threshold: fn threshold (mut self , threshold : f32) -> DragHandler
+acanthus_scene::DragHandler::x_range: fn x_range (mut self , min : f32 , max : f32) -> DragHandler
+acanthus_scene::DragHandler::y_range: fn y_range (mut self , min : f32 , max : f32) -> DragHandler
 acanthus_scene::DragOffer.actions: DropActions
 acanthus_scene::DragOffer.mime_types: Vec < String >
 acanthus_scene::DragOffer.source: Option < NodeId >
@@ -453,6 +467,7 @@ acanthus_scene::Node::column: fn column (spacing : f32) -> Self
 acanthus_scene::Node::constraints: fn constraints (mut self , v : impl IntoSignal < Constraints >) -> Self
 acanthus_scene::Node::corner_radii: fn corner_radii (mut self , v : impl IntoSignal < Option < [f32 ; 4] > >) -> Self
 acanthus_scene::Node::cursor: fn cursor (mut self , shape : CursorShape) -> Self
+acanthus_scene::Node::drag_handler: fn drag_handler (mut self , handler : crate :: drag :: DragHandler) -> Self
 acanthus_scene::Node::drag_source: fn drag_source (mut self , source : crate :: drag :: DragSource) -> Self
 acanthus_scene::Node::drop_area: fn drop_area (mut self , area : crate :: drag :: DropArea) -> Self
 acanthus_scene::Node::elide: fn elide (mut self , v : impl IntoSignal < Elide >) -> Self
@@ -875,6 +890,7 @@ acanthus_scene::opaque_rects: fn opaque_rects (primitives : & [Primitive] , scal
 acanthus_scene::register_app_effects: fn register_app_effects (effects : & 'static [AppEffect])
 impl Clone for acanthus_scene::Item
 impl Default for acanthus_scene::Constraints
+impl Default for acanthus_scene::DragHandler
 impl Default for acanthus_scene::DropActions
 impl Default for acanthus_scene::DropArea
 impl Default for acanthus_scene::Flickable

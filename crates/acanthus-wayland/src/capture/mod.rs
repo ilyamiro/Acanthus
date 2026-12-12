@@ -18,12 +18,13 @@ use wayland_client::globals::GlobalList;
 use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_client::protocol::wl_output::WlOutput;
 use wayland_client::{Connection, QueueHandle};
+use wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1;
 
 use crate::app::State;
 use pace::Pacer;
 use pixels::{PixelFormat, to_rgba};
 
-/// How an output is captured.
+/// How an output or toplevel is captured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CaptureConfig {
     /// Keep capturing after the first frame, up to `max_fps` frames per second.
@@ -32,12 +33,24 @@ pub struct CaptureConfig {
     pub cursor: bool,
     /// Frame rate ceiling of a live capture.
     pub max_fps: u32,
+    /// Prefer a dmabuf constraint path when the compositor advertises `dmabuf_format`, falling back to shared memory when unavailable.
+    pub prefer_dmabuf: bool,
 }
 
 impl Default for CaptureConfig {
     fn default() -> Self {
-        CaptureConfig { live: false, cursor: false, max_fps: 30 }
+        CaptureConfig { live: false, cursor: false, max_fps: 30, prefer_dmabuf: false }
     }
+}
+
+/// Which buffer transport a running [`Capture`] negotiated with the compositor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CaptureTransport {
+    /// Shared-memory `wl_shm` pool.
+    #[default]
+    Shm,
+    /// Compositor advertised dmabuf formats alongside `wl_shm` fallback.
+    DmabufAdvertised,
 }
 
 /// Where a capture stands.
@@ -64,15 +77,18 @@ pub enum CaptureError {
 struct Shared {
     frame: Signal<Option<Arc<Decoded>>>,
     state: Signal<CaptureState>,
+    transport: Signal<CaptureTransport>,
     closed: Cell<bool>,
 }
 
-/// A running capture of one output; dropping it stops the capture.
+/// A running capture of one output or toplevel; dropping it stops the capture.
 pub struct Capture {
     /// The latest frame as straight opaque RGBA8; `None` until the first one arrives.
     pub frame: Signal<Option<Arc<Decoded>>>,
     /// Where the capture stands.
     pub state: Signal<CaptureState>,
+    /// Negotiated buffer transport for this capture session.
+    pub transport: Signal<CaptureTransport>,
     shared: Rc<Shared>,
 }
 
@@ -123,8 +139,9 @@ pub(crate) struct Job {
     shared: Rc<Shared>,
     pacer: Pacer,
     started: Instant,
-    output: WlOutput,
+    output: Option<WlOutput>,
     cursor: bool,
+    prefer_dmabuf: bool,
     backend: Backend,
     slab: Option<Slab>,
 }
@@ -169,6 +186,10 @@ impl Captures {
         !matches!(self.globals, Globals::None)
     }
 
+    pub fn supports_toplevel(&self) -> bool {
+        matches!(&self.globals, Globals::Ext(ext) if ext.supports_toplevel())
+    }
+
     pub fn is_empty(&self) -> bool {
         self.jobs.is_empty()
     }
@@ -186,14 +207,16 @@ pub(crate) fn start(state: &mut State, output: WlOutput, config: CaptureConfig) 
     let shared = Rc::new(Shared {
         frame: Signal::new(None),
         state: Signal::new(CaptureState::Starting),
+        transport: Signal::new(CaptureTransport::Shm),
         closed: Cell::new(false),
     });
     let job = Job {
         shared: shared.clone(),
         pacer: Pacer::new(config.live, config.max_fps),
         started: Instant::now(),
-        output,
+        output: Some(output),
         cursor: config.cursor,
+        prefer_dmabuf: config.prefer_dmabuf,
         backend,
         slab: None,
     };
@@ -202,7 +225,50 @@ pub(crate) fn start(state: &mut State, output: WlOutput, config: CaptureConfig) 
     if wlr {
         request(state, id);
     }
-    Ok(Capture { frame: shared.frame.clone(), state: shared.state.clone(), shared })
+    Ok(Capture {
+        frame: shared.frame.clone(),
+        state: shared.state.clone(),
+        transport: shared.transport.clone(),
+        shared,
+    })
+}
+
+pub(crate) fn start_toplevel(
+    state: &mut State,
+    toplevel: &ExtForeignToplevelHandleV1,
+    config: CaptureConfig,
+) -> Result<Capture, CaptureError> {
+    let id = state.captures.next;
+    let qh = state.qh.clone();
+    let session = match &state.captures.globals {
+        Globals::Ext(globals) => ext::start_toplevel(globals, toplevel, config.cursor, id, &qh),
+        _ => None,
+    }
+    .ok_or(CaptureError::Unsupported)?;
+    state.captures.next += 1;
+    let shared = Rc::new(Shared {
+        frame: Signal::new(None),
+        state: Signal::new(CaptureState::Starting),
+        transport: Signal::new(CaptureTransport::Shm),
+        closed: Cell::new(false),
+    });
+    let job = Job {
+        shared: shared.clone(),
+        pacer: Pacer::new(config.live, config.max_fps),
+        started: Instant::now(),
+        output: None,
+        cursor: config.cursor,
+        prefer_dmabuf: config.prefer_dmabuf,
+        backend: Backend::Ext(session),
+        slab: None,
+    };
+    state.captures.jobs.insert(id, job);
+    Ok(Capture {
+        frame: shared.frame.clone(),
+        state: shared.state.clone(),
+        transport: shared.transport.clone(),
+        shared,
+    })
 }
 
 pub(crate) fn sweep(state: &mut State) {
@@ -217,9 +283,18 @@ pub(crate) fn request(state: &mut State, id: u64) {
         return;
     }
     job.started = Instant::now();
+    let dmabuf_offered = match &job.backend {
+        Backend::Ext(session) => job.prefer_dmabuf && session.has_dmabuf_offer(),
+        Backend::Wlr(_) => false,
+    };
+    job.shared.transport.set(if dmabuf_offered { CaptureTransport::DmabufAdvertised } else { CaptureTransport::Shm });
     match &mut job.backend {
         Backend::Ext(_) => ext::request(state, id),
-        Backend::Wlr(session) => session.request(&job.output, job.cursor, id, &qh),
+        Backend::Wlr(session) => {
+            if let Some(output) = job.output.as_ref() {
+                session.request(output, job.cursor, id, &qh);
+            }
+        }
     }
 }
 

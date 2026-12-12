@@ -8,12 +8,16 @@ use acanthus_core::{Signal, Vec2};
 use acanthus_scene::{DragData, DragOffer, DropAction, DropActions};
 use calloop::channel::{Event as ChannelEvent, channel};
 use smithay_client_toolkit::dispatch2::Dispatch2;
+use smithay_client_toolkit::shm::raw::RawPool;
 use wayland_client::globals::GlobalList;
+use wayland_client::protocol::wl_buffer::WlBuffer;
 use wayland_client::protocol::wl_data_device::{self, WlDataDevice};
 use wayland_client::protocol::wl_data_device_manager::{DndAction, WlDataDeviceManager};
 use wayland_client::protocol::wl_data_offer::{self, WlDataOffer};
 use wayland_client::protocol::wl_data_source::{self, WlDataSource};
 use wayland_client::protocol::wl_seat::WlSeat;
+use wayland_client::protocol::wl_shm::Format as ShmFormat;
+use wayland_client::protocol::wl_surface::WlSurface;
 use wayland_client::{Connection, Proxy, QueueHandle, WEnum};
 
 use crate::app::{State, SurfaceId};
@@ -33,11 +37,47 @@ pub enum DragOutcome {
     Cancelled,
 }
 
+/// Image shown beneath the pointer while an outgoing Wayland drag runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DragIcon {
+    /// Width in pixels.
+    pub width: u32,
+    /// Height in pixels.
+    pub height: u32,
+    /// Straight RGBA8 pixels (`width * height * 4` bytes).
+    pub rgba: Vec<u8>,
+}
+
 pub(crate) struct DragRequest {
     pub surface: SurfaceId,
     pub data: DragData,
     pub actions: DropActions,
+    pub icon: Option<DragIcon>,
     pub outcome: Signal<DragOutcome>,
+}
+
+struct IconResources {
+    surface: WlSurface,
+    buffer: WlBuffer,
+    _pool: RawPool,
+}
+
+impl Drop for IconResources {
+    fn drop(&mut self) {
+        if self.buffer.is_alive() {
+            self.buffer.destroy();
+        }
+        if self.surface.is_alive() {
+            self.surface.destroy();
+        }
+    }
+}
+
+struct ActiveSource {
+    source: WlDataSource,
+    outcome: Signal<DragOutcome>,
+    action: Option<DropAction>,
+    _icon: Option<IconResources>,
 }
 
 pub(crate) struct ManagerData;
@@ -66,7 +106,7 @@ pub(crate) struct Dnd {
     manager: Option<WlDataDeviceManager>,
     device: Option<WlDataDevice>,
     target: Option<Target>,
-    sources: HashMap<u64, (WlDataSource, Signal<DragOutcome>, Option<DropAction>)>,
+    sources: HashMap<u64, ActiveSource>,
     next: u64,
 }
 
@@ -78,18 +118,25 @@ pub(crate) fn bits(actions: DropActions) -> DndAction {
     if actions.move_ {
         out |= DndAction::Move;
     }
+    if actions.link {
+        out |= DndAction::Ask;
+    }
     out
 }
 
 pub(crate) fn from_bits(actions: DndAction) -> DropActions {
-    DropActions { copy: actions.contains(DndAction::Copy), move_: actions.contains(DndAction::Move), link: false }
+    DropActions {
+        copy: actions.contains(DndAction::Copy),
+        move_: actions.contains(DndAction::Move),
+        link: actions.contains(DndAction::Ask),
+    }
 }
 
 pub(crate) fn action_bits(action: DropAction) -> DndAction {
     match action {
         DropAction::Copy => DndAction::Copy,
         DropAction::Move => DndAction::Move,
-        DropAction::Link => DndAction::empty(),
+        DropAction::Link => DndAction::Ask,
     }
 }
 
@@ -98,9 +145,48 @@ pub(crate) fn action_from(bits: DndAction) -> Option<DropAction> {
         Some(DropAction::Copy)
     } else if bits.contains(DndAction::Move) {
         Some(DropAction::Move)
+    } else if bits.contains(DndAction::Ask) {
+        Some(DropAction::Link)
     } else {
         None
     }
+}
+
+pub(crate) fn rgba_to_premultiplied_argb8888(rgba: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(rgba.len());
+    let (pixels, _) = rgba.as_chunks::<4>();
+    for px in pixels {
+        let a = px[3] as u16;
+        let r = ((px[0] as u16 * a + 127) / 255) as u8;
+        let g = ((px[1] as u16 * a + 127) / 255) as u8;
+        let b = ((px[2] as u16 * a + 127) / 255) as u8;
+        out.extend_from_slice(&[b, g, r, px[3]]);
+    }
+    out
+}
+
+fn build_icon(state: &State, icon: &DragIcon, qh: &QueueHandle<State>) -> Option<IconResources> {
+    let expected = (icon.width as usize).checked_mul(icon.height as usize)?.checked_mul(4)?;
+    if icon.width == 0 || icon.height == 0 || icon.rgba.len() != expected {
+        return None;
+    }
+    let mut pool = RawPool::new(expected, &state.shm).ok()?;
+    let argb = rgba_to_premultiplied_argb8888(&icon.rgba);
+    pool.mmap()[..expected].copy_from_slice(&argb);
+    let buffer = pool.create_buffer(
+        0,
+        icon.width as i32,
+        icon.height as i32,
+        (icon.width * 4) as i32,
+        ShmFormat::Argb8888,
+        crate::capture::BufferData,
+        qh,
+    );
+    let surface = state.compositor.create_surface(qh);
+    surface.attach(Some(&buffer), 0, 0);
+    surface.damage_buffer(0, 0, icon.width as i32, icon.height as i32);
+    surface.commit();
+    Some(IconResources { surface, buffer, _pool: pool })
 }
 
 pub(crate) fn mimes_to_read(offered: &[String]) -> Vec<String> {
@@ -162,27 +248,28 @@ pub(crate) fn start_drag(state: &mut State, request: DragRequest) {
     if source.version() >= 3 {
         source.set_actions(bits(request.actions));
     }
-    device.start_drag(Some(&source), &origin, None, serial);
+    let icon_res = request.icon.as_ref().and_then(|icon| build_icon(state, icon, &qh));
+    device.start_drag(Some(&source), &origin, icon_res.as_ref().map(|i| &i.surface), serial);
     request.outcome.set(DragOutcome::Running);
-    state.dnd.sources.insert(id, (source, request.outcome, None));
+    state.dnd.sources.insert(id, ActiveSource { source, outcome: request.outcome, action: None, _icon: icon_res });
 }
 
 fn finish_source(state: &mut State, id: u64, outcome: DragOutcome) {
-    if let Some((source, signal, _)) = state.dnd.sources.remove(&id) {
-        signal.set(outcome);
-        if source.is_alive() {
-            source.destroy();
+    if let Some(active) = state.dnd.sources.remove(&id) {
+        active.outcome.set(outcome);
+        if active.source.is_alive() {
+            active.source.destroy();
         }
     }
 }
 
 fn last_action(state: &State, id: u64) -> Option<DropAction> {
-    state.dnd.sources.get(&id).and_then(|(_, _, action)| *action)
+    state.dnd.sources.get(&id).and_then(|active| active.action)
 }
 
 fn set_action(state: &mut State, id: u64, action: Option<DropAction>) {
-    if let Some(entry) = state.dnd.sources.get_mut(&id) {
-        entry.2 = action;
+    if let Some(active) = state.dnd.sources.get_mut(&id) {
+        active.action = action;
     }
 }
 
@@ -378,12 +465,21 @@ mod tests {
 
     #[test]
     fn action_bits_map_both_ways() {
-        assert_eq!(bits(DropActions::ALL), DndAction::Copy | DndAction::Move);
+        assert_eq!(bits(DropActions::ALL), DndAction::Copy | DndAction::Move | DndAction::Ask);
         assert_eq!(from_bits(DndAction::Move), DropActions::MOVE);
+        assert_eq!(from_bits(DndAction::Ask), DropActions { copy: false, move_: false, link: true });
         assert_eq!(action_from(DndAction::Copy | DndAction::Move), Some(DropAction::Copy));
         assert_eq!(action_from(DndAction::Move), Some(DropAction::Move));
+        assert_eq!(action_from(DndAction::Ask), Some(DropAction::Link));
         assert_eq!(action_from(DndAction::empty()), None);
         assert_eq!(action_bits(DropAction::Move), DndAction::Move);
+        assert_eq!(action_bits(DropAction::Link), DndAction::Ask);
+    }
+
+    #[test]
+    fn drag_icon_pixels_premultiply_to_argb8888() {
+        let argb = rgba_to_premultiplied_argb8888(&[200, 100, 50, 255, 200, 100, 50, 0]);
+        assert_eq!(argb, vec![50, 100, 200, 255, 0, 0, 0, 0]);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use futures_lite::StreamExt;
+use futures_lite::future::race;
 use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
 use super::Shortcut;
@@ -11,6 +12,7 @@ const SERVICE: &str = "org.freedesktop.portal.Desktop";
 const PATH: &str = "/org/freedesktop/portal/desktop";
 const INTERFACE: &str = "org.freedesktop.portal.GlobalShortcuts";
 const REQUEST: &str = "org.freedesktop.portal.Request";
+const SESSION: &str = "org.freedesktop.portal.Session";
 
 pub(super) enum Outcome {
     Bound,
@@ -54,8 +56,13 @@ pub(super) fn bind_entries(shortcuts: &[Shortcut]) -> Vec<(String, HashMap<&'sta
         .collect()
 }
 
-pub(super) async fn run(bus: BusKind, shortcuts: Vec<Shortcut>, events: EventSink<super::Event>) {
-    match session(&bus, &shortcuts, &events).await {
+pub(super) async fn run(
+    bus: BusKind,
+    shortcuts: Vec<Shortcut>,
+    events: EventSink<super::Event>,
+    commands: async_channel::Receiver<()>,
+) {
+    match session(&bus, &shortcuts, &events, commands).await {
         Ok(()) => {}
         Err(error) => {
             tracing::info!("global shortcuts portal unavailable: {error}");
@@ -64,7 +71,18 @@ pub(super) async fn run(bus: BusKind, shortcuts: Vec<Shortcut>, events: EventSin
     }
 }
 
-async fn session(bus: &BusKind, shortcuts: &[Shortcut], events: &EventSink<super::Event>) -> zbus::Result<()> {
+async fn close_session(connection: &zbus::Connection, session_path: &zbus::ObjectPath<'_>) {
+    if let Ok(proxy) = zbus::Proxy::new(connection, SERVICE, session_path.clone(), SESSION).await {
+        let _: zbus::Result<()> = proxy.call("Close", &()).await;
+    }
+}
+
+async fn session(
+    bus: &BusKind,
+    shortcuts: &[Shortcut],
+    events: &EventSink<super::Event>,
+    commands: async_channel::Receiver<()>,
+) -> zbus::Result<()> {
     let connection = bus.connect().await?;
     let portal = zbus::Proxy::new(&connection, SERVICE, PATH, INTERFACE).await?;
     let _version: u32 = portal.get_property("version").await?;
@@ -91,22 +109,51 @@ async fn session(bus: &BusKind, shortcuts: &[Shortcut], events: &EventSink<super
     let mut options: HashMap<&str, Variant<'_>> = HashMap::new();
     options.insert("handle_token", Variant::from(bind_token.as_str()));
     let entries = bind_entries(shortcuts);
-    let (code, _) = response(portal.call("BindShortcuts", &(&session_path, &entries, "", &options)), stream).await?;
+    let (code, _) = match response(portal.call("BindShortcuts", &(&session_path, &entries, "", &options)), stream).await
+    {
+        Ok(res) => res,
+        Err(err) => {
+            close_session(&connection, &session_path).await;
+            return Err(err);
+        }
+    };
     if code != 0 {
+        close_session(&connection, &session_path).await;
         return Err(zbus::Error::Failure(format!("BindShortcuts answered {code}")));
     }
     events.send(super::Event::Portal(Outcome::Bound));
 
-    while let Some(message) = activated.next().await {
-        let Ok((_session, id, _timestamp, _options)): zbus::Result<(
-            OwnedObjectPath,
-            String,
-            u64,
-            HashMap<String, OwnedVariant>,
-        )> = message.body().deserialize() else {
-            continue;
-        };
-        events.send(super::Event::Activated(id));
+    enum Wake {
+        Signal(Option<zbus::Message>),
+        Stop,
     }
-    Err(zbus::Error::Failure("portal signal stream ended".to_owned()))
+
+    loop {
+        let wake = race(async { Wake::Signal(activated.next().await) }, async {
+            let _ = commands.recv().await;
+            Wake::Stop
+        })
+        .await;
+        match wake {
+            Wake::Signal(Some(message)) => {
+                let Ok((_session, id, _timestamp, _options)): zbus::Result<(
+                    OwnedObjectPath,
+                    String,
+                    u64,
+                    HashMap<String, OwnedVariant>,
+                )> = message.body().deserialize() else {
+                    continue;
+                };
+                events.send(super::Event::Activated(id));
+            }
+            Wake::Stop => {
+                close_session(&connection, &session_path).await;
+                return Ok(());
+            }
+            Wake::Signal(None) => {
+                close_session(&connection, &session_path).await;
+                return Err(zbus::Error::Failure("portal signal stream ended".to_owned()));
+            }
+        }
+    }
 }

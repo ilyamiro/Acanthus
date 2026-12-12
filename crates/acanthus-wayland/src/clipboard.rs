@@ -13,21 +13,41 @@ pub(crate) fn offered_mimes() -> impl Iterator<Item = &'static str> {
     TEXT_MIMES.into_iter()
 }
 
-pub(crate) fn is_own_offer(mimes: &[String]) -> bool {
-    mimes.len() == TEXT_MIMES.len() && TEXT_MIMES.iter().all(|m| mimes.iter().any(|o| o == m))
+pub(crate) fn is_text_mime(mime: &str) -> bool {
+    TEXT_MIMES.contains(&mime)
+}
+
+pub(crate) fn is_own_offer(expected: &[String], offered: &[String]) -> bool {
+    expected.len() == offered.len() && expected.iter().all(|m| offered.iter().any(|o| o == m))
 }
 
 pub(crate) fn pick_text_mime(offered: &[String]) -> Option<&'static str> {
     TEXT_MIMES.into_iter().find(|wanted| offered.iter().any(|m| m == wanted))
 }
 
-/// What the compositor currently holds as the clipboard selection.
+pub(crate) fn pick_read_mime(offered: &[String]) -> Option<(String, bool)> {
+    if let Some(mime) = pick_text_mime(offered) {
+        return Some((mime.to_owned(), true));
+    }
+    offered.first().map(|mime| (mime.clone(), false))
+}
+
+/// What the compositor currently holds as a selection (clipboard or primary).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Selection {
     /// MIME types the owner offers.
     pub mime_types: Vec<String>,
     /// The text, once read; `None` while it is being read or when no text type is offered.
     pub text: Option<String>,
+    /// Raw MIME payloads read or offered for non-text and text types.
+    pub payloads: Vec<(String, Vec<u8>)>,
+}
+
+impl Selection {
+    /// Returns the raw payload bytes for `mime`, if present.
+    pub fn bytes(&self, mime: &str) -> Option<&[u8]> {
+        self.payloads.iter().find(|(m, _)| m == mime).map(|(_, bytes)| bytes.as_slice())
+    }
 }
 
 #[derive(Debug)]
@@ -67,15 +87,51 @@ pub(crate) fn decode_text(bytes: Vec<u8>) -> String {
     }
 }
 
-pub(crate) struct Shared {
+pub(crate) type MimeEntries = Vec<(String, Vec<u8>)>;
+
+pub(crate) struct Slot {
     pub selection: Signal<Option<Selection>>,
     pub text: RefCell<String>,
-    pub pending: RefCell<Option<String>>,
+    pub pending: RefCell<Option<MimeEntries>>,
     pub generation: Cell<u64>,
-    pub expect_own: Cell<bool>,
+    pub expect_own: RefCell<Option<Vec<String>>>,
 }
 
-/// The desktop clipboard as seen through `ext-data-control-v1` or `zwlr_data_control_v1`, which work without keyboard focus. Without either protocol it behaves as an in-process clipboard.
+impl Slot {
+    fn new() -> Rc<Self> {
+        Rc::new(Slot {
+            selection: Signal::new(None),
+            text: RefCell::new(String::new()),
+            pending: RefCell::new(None),
+            generation: Cell::new(0),
+            expect_own: RefCell::new(None),
+        })
+    }
+
+    fn set_text(&self, text: &str) {
+        let bytes = text.as_bytes().to_vec();
+        let entries: Vec<(String, Vec<u8>)> = offered_mimes().map(|m| (m.to_owned(), bytes.clone())).collect();
+        self.set_entries(entries);
+    }
+
+    fn set_entries(&self, entries: Vec<(String, Vec<u8>)>) {
+        let mime_types: Vec<String> = entries.iter().map(|(m, _)| m.clone()).collect();
+        let text = pick_text_mime(&mime_types)
+            .and_then(|m| entries.iter().find(|(k, _)| k == m))
+            .map(|(_, bytes)| decode_text(bytes.clone()));
+        *self.text.borrow_mut() = text.clone().unwrap_or_default();
+        *self.pending.borrow_mut() = Some(entries.clone());
+        self.generation.set(self.generation.get() + 1);
+        self.selection.set(Some(Selection { mime_types, text, payloads: entries }));
+    }
+}
+
+pub(crate) struct Shared {
+    pub clipboard: Rc<Slot>,
+    pub primary: Rc<Slot>,
+}
+
+/// The desktop clipboard and primary selection as seen through `ext-data-control-v1` or `zwlr_data_control_v1`, which work without keyboard focus. Without either protocol it behaves as an in-process clipboard.
 #[derive(Clone)]
 pub struct SystemClipboard {
     pub(crate) shared: Rc<Shared>,
@@ -83,36 +139,57 @@ pub struct SystemClipboard {
 
 impl SystemClipboard {
     pub(crate) fn new() -> Self {
-        SystemClipboard {
-            shared: Rc::new(Shared {
-                selection: Signal::new(None),
-                text: RefCell::new(String::new()),
-                pending: RefCell::new(None),
-                generation: Cell::new(0),
-                expect_own: Cell::new(false),
-            }),
-        }
+        SystemClipboard { shared: Rc::new(Shared { clipboard: Slot::new(), primary: Slot::new() }) }
     }
 
-    /// Signal of the current selection: its MIME types and its text once read.
+    /// Signal of the current clipboard selection: its MIME types, text, and binary payloads once read.
     pub fn selection(&self) -> Signal<Option<Selection>> {
-        self.shared.selection.clone()
+        self.shared.clipboard.selection.clone()
     }
 
-    /// The selection's text, empty when there is none.
+    /// Signal of the current primary selection (middle-click selection).
+    pub fn primary_selection(&self) -> Signal<Option<Selection>> {
+        self.shared.primary.selection.clone()
+    }
+
+    /// The clipboard selection's text, empty when there is none.
     pub fn text(&self) -> String {
-        self.shared.text.borrow().clone()
+        self.shared.clipboard.text.borrow().clone()
     }
 
-    /// Becomes the selection owner offering `text` as plain text.
+    /// The primary selection's text, empty when there is none.
+    pub fn primary_text(&self) -> String {
+        self.shared.primary.text.borrow().clone()
+    }
+
+    /// Becomes the clipboard selection owner offering `text` as plain text.
     pub fn set_text(&self, text: &str) {
-        *self.shared.text.borrow_mut() = text.to_owned();
-        *self.shared.pending.borrow_mut() = Some(text.to_owned());
-        self.shared.generation.set(self.shared.generation.get() + 1);
-        self.shared.selection.set(Some(Selection {
-            mime_types: offered_mimes().map(str::to_owned).collect(),
-            text: Some(text.to_owned()),
-        }));
+        self.shared.clipboard.set_text(text);
+    }
+
+    /// Becomes the clipboard selection owner offering raw `bytes` under `mime`.
+    pub fn set_mime(&self, mime: &str, bytes: Vec<u8>) {
+        self.shared.clipboard.set_entries(vec![(mime.to_owned(), bytes)]);
+    }
+
+    /// Becomes the clipboard selection owner offering multiple `(mime, bytes)` entries.
+    pub fn set_entries(&self, entries: Vec<(String, Vec<u8>)>) {
+        self.shared.clipboard.set_entries(entries);
+    }
+
+    /// Becomes the primary selection owner offering `text` as plain text.
+    pub fn set_primary_text(&self, text: &str) {
+        self.shared.primary.set_text(text);
+    }
+
+    /// Becomes the primary selection owner offering raw `bytes` under `mime`.
+    pub fn set_primary_mime(&self, mime: &str, bytes: Vec<u8>) {
+        self.shared.primary.set_entries(vec![(mime.to_owned(), bytes)]);
+    }
+
+    /// Becomes the primary selection owner offering multiple `(mime, bytes)` entries.
+    pub fn set_primary_entries(&self, entries: Vec<(String, Vec<u8>)>) {
+        self.shared.primary.set_entries(entries);
     }
 }
 
@@ -159,7 +236,7 @@ mod tests {
     }
 
     #[test]
-    fn mime_preference_follows_the_table() {
+    fn mime_preference_follows_the_table_and_falls_back_to_binary() {
         let offered = ["STRING".to_owned(), "text/plain".to_owned(), "image/png".to_owned()];
         assert_eq!(pick_text_mime(&offered), Some("text/plain"));
         assert_eq!(
@@ -167,14 +244,16 @@ mod tests {
             Some("text/plain;charset=utf-8")
         );
         assert_eq!(pick_text_mime(&["image/png".to_owned()]), None);
+        assert_eq!(pick_read_mime(&["image/png".to_owned()]), Some(("image/png".to_owned(), false)));
+        assert_eq!(pick_read_mime(&offered), Some(("text/plain".to_owned(), true)));
     }
 
     #[test]
     fn own_offer_is_recognised_by_its_mime_set() {
         let own: Vec<String> = offered_mimes().map(str::to_owned).collect();
-        assert!(is_own_offer(&own));
-        assert!(!is_own_offer(&own[..2]));
-        assert!(!is_own_offer(&["text/plain".to_owned()]));
+        assert!(is_own_offer(&own, &own));
+        assert!(!is_own_offer(&own, &own[..2]));
+        assert!(is_own_offer(&["image/png".to_owned()], &["image/png".to_owned()]));
     }
 
     #[test]
@@ -205,14 +284,23 @@ mod tests {
     }
 
     #[test]
-    fn set_text_updates_cache_signal_and_queue() {
+    fn set_text_mime_and_primary_update_their_slots_independently() {
         let clipboard = SystemClipboard::new();
         clipboard.set_text("hi");
         assert_eq!(clipboard.text(), "hi");
-        assert_eq!(clipboard.shared.pending.borrow().as_deref(), Some("hi"));
         let selection = clipboard.selection().get_untracked().unwrap();
         assert_eq!(selection.text.as_deref(), Some("hi"));
         assert!(selection.mime_types.iter().any(|m| m == "text/plain;charset=utf-8"));
+
+        clipboard.set_mime("image/png", vec![137, 80, 78, 71]);
+        let binary = clipboard.selection().get_untracked().unwrap();
+        assert_eq!(binary.text, None);
+        assert_eq!(binary.bytes("image/png"), Some(&[137, 80, 78, 71][..]));
+
+        clipboard.set_primary_text("selected");
+        assert_eq!(clipboard.primary_text(), "selected");
+        assert_eq!(clipboard.primary_selection().get_untracked().unwrap().text.as_deref(), Some("selected"));
+        assert_eq!(clipboard.selection().get_untracked().unwrap().bytes("image/png"), Some(&[137, 80, 78, 71][..]));
     }
 
     #[test]

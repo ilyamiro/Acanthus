@@ -12,6 +12,13 @@ pub(super) struct DragSession {
     over: Option<NodeId>,
 }
 
+pub(super) struct PositionalDrag {
+    node: NodeId,
+    press_pos: Vec2,
+    origin: Vec2,
+    started: bool,
+}
+
 impl DragSession {
     pub(super) fn is_internal(&self) -> bool {
         self.data.is_some()
@@ -22,6 +29,59 @@ impl Scene {
     pub(super) fn drag_candidate(&mut self, hits: &[NodeId], pos: Vec2) {
         self.drag_pending =
             hits.iter().rev().copied().find(|id| self.nodes[*id].drag_source.is_some()).map(|id| (id, pos));
+    }
+
+    pub(super) fn positional_drag_press(&mut self, hits: &[NodeId], pos: Vec2) {
+        let Some(id) = hits.iter().rev().copied().find(|id| self.nodes[*id].drag_handler.is_some()) else {
+            return;
+        };
+        let node = &self.nodes[id];
+        let Some(handler) = node.drag_handler.as_ref() else { return };
+        let origin_x = handler.target_x.as_ref().unwrap_or(&node.x).get_untracked();
+        let origin_y = handler.target_y.as_ref().unwrap_or(&node.y).get_untracked();
+        let started = handler.threshold <= 0.0;
+        if started {
+            handler.active.set(true);
+            handler.translation.set(Vec2::ZERO);
+        }
+        self.positional_drag =
+            Some(PositionalDrag { node: id, press_pos: pos, origin: Vec2::new(origin_x, origin_y), started });
+    }
+
+    pub(super) fn positional_drag_moved(&mut self, pos: Vec2) {
+        let Some(mut state) = self.positional_drag.take() else { return };
+        let delta = pos - state.press_pos;
+        if let Some(node) = self.nodes.get_mut(state.node)
+            && let Some(handler) = node.drag_handler.as_mut()
+        {
+            if !state.started {
+                if delta.length() >= handler.threshold {
+                    state.started = true;
+                    handler.active.set(true);
+                } else {
+                    self.positional_drag = Some(state);
+                    return;
+                }
+            }
+            let next = handler.clamp_position(state.origin, delta);
+            handler.translation.set(next - state.origin);
+            let target_x = handler.target_x.as_ref().unwrap_or(&node.x);
+            let target_y = handler.target_y.as_ref().unwrap_or(&node.y);
+            target_x.set(next.x);
+            target_y.set(next.y);
+            if let Some(cb) = handler.on_changed.as_mut() {
+                cb(next);
+            }
+            self.positional_drag = Some(state);
+        }
+    }
+
+    pub(super) fn positional_drag_end(&mut self) {
+        if let Some(state) = self.positional_drag.take()
+            && let Some(handler) = self.nodes.get_mut(state.node).and_then(|n| n.drag_handler.as_mut())
+        {
+            handler.active.set(false);
+        }
     }
 
     pub(super) fn drag_pointer_moved(&mut self, pos: Vec2) -> bool {
@@ -148,6 +208,7 @@ impl Scene {
     /// Cancels a running drag: the area under it sees it leave and the source is told nothing was performed.
     pub fn drag_cancel(&mut self) {
         self.drag_pending = None;
+        self.positional_drag_end();
         self.end_drag(None);
     }
 
@@ -348,5 +409,48 @@ mod tests {
         assert!(scene.drag_enter(offer, Vec2::new(50.0, 50.0)));
         assert!(lower_contains.get_untracked());
         assert!(!picky_contains.get_untracked());
+    }
+
+    #[test]
+    fn positional_drag_handler_respects_axis_ranges_and_threshold() {
+        let mut scene = Scene::new(Fonts::new());
+        scene.set_viewport(Vec2::new(200.0, 200.0), 1.0);
+        let root = scene.root();
+        let x = acanthus_core::Signal::new(20.0_f32);
+        let y = acanthus_core::Signal::new(30.0_f32);
+        let moved = Rc::new(RefCell::new(Vec::new()));
+        let handler = crate::drag::DragHandler::new(x.clone(), y.clone())
+            .axis(crate::drag::DragAxis::X)
+            .x_range(10.0, 80.0)
+            .threshold(5.0)
+            .on_changed({
+                let moved = moved.clone();
+                move |p| moved.borrow_mut().push(p)
+            });
+        let active = handler.active.clone();
+        let translation = handler.translation.clone();
+        scene.add(root, Node::rect().x(&x).y(&y).size(40.0, 40.0).drag_handler(handler));
+        scene.frame();
+
+        scene.pointer_motion(Vec2::new(30.0, 40.0));
+        scene.pointer_button(MouseButton::Left, true);
+        assert!(!active.get_untracked());
+
+        scene.pointer_motion(Vec2::new(33.0, 40.0));
+        assert!(!active.get_untracked());
+        assert_eq!(x.get_untracked(), 20.0);
+
+        scene.pointer_motion(Vec2::new(50.0, 75.0));
+        assert!(active.get_untracked());
+        assert_eq!(x.get_untracked(), 40.0);
+        assert_eq!(y.get_untracked(), 30.0);
+        assert_eq!(translation.get_untracked(), Vec2::new(20.0, 0.0));
+
+        scene.pointer_motion(Vec2::new(200.0, 40.0));
+        assert_eq!(x.get_untracked(), 80.0);
+
+        scene.pointer_button(MouseButton::Left, false);
+        assert!(!active.get_untracked());
+        assert_eq!(moved.borrow().len(), 2);
     }
 }

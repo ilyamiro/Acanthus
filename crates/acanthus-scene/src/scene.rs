@@ -106,6 +106,7 @@ pub struct Scene {
     drag: Option<drag::DragSession>,
     drag_pending: Option<(NodeId, Vec2)>,
     drag_position: Vec2,
+    positional_drag: Option<drag::PositionalDrag>,
     focus: Option<NodeId>,
     window_focus: bool,
     clipboard: Clipboard,
@@ -163,6 +164,7 @@ impl Scene {
             drag: None,
             drag_pending: None,
             drag_position: Vec2::ZERO,
+            positional_drag: None,
             focus: None,
             window_focus: true,
             clipboard: Clipboard::new(),
@@ -529,7 +531,8 @@ impl Scene {
             || node.pointer.is_some()
             || node.link.is_some()
             || node.drop.is_some()
-            || node.drag_source.is_some();
+            || node.drag_source.is_some()
+            || node.drag_handler.is_some();
         if interactive && inside {
             out.push(id);
         }
@@ -597,6 +600,7 @@ impl Scene {
     pub fn pointer_motion_at(&mut self, pos: Vec2, time: f32) {
         let pos = pos / self.units;
         self.pointer = Some(pos);
+        self.positional_drag_moved(pos);
         if self.drag_pointer_moved(pos) {
             let now = self.hits(pos);
             for id in &self.hovered {
@@ -650,6 +654,7 @@ impl Scene {
         }
         self.pointer = None;
         self.drag_pending = None;
+        self.positional_drag_end();
         for id in self.hovered.drain(..) {
             if let Some(m) = self.nodes.get(id).and_then(|n| n.mouse.as_ref()) {
                 m.hovered.set(false);
@@ -684,6 +689,7 @@ impl Scene {
             let hits = self.hits(pos);
             if button == MouseButton::Left {
                 self.drag_candidate(&hits, pos);
+                self.positional_drag_press(&hits, pos);
                 let flick = hits.iter().rev().copied().find(|id| {
                     let viewport = self.viewport_size(*id);
                     self.nodes[*id].flick.as_ref().is_some_and(|f| f.can_flick(viewport))
@@ -724,6 +730,7 @@ impl Scene {
         if button == MouseButton::Left {
             self.release_flick(time);
             self.release_capture(pos, time);
+            self.positional_drag_end();
             if let Some((id, href)) = self.link_press.take()
                 && self.local_point(id, pos).and_then(|local| self.link_at(id, local)).as_ref() == Some(&href)
                 && let Some(f) = self.nodes.get_mut(id).and_then(|n| n.link.as_mut())

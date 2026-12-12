@@ -9,12 +9,12 @@ use wayland_client::protocol::wl_seat::WlSeat;
 use wayland_client::{Connection, Proxy, QueueHandle};
 
 use crate::app::State;
-use crate::clipboard::offered_mimes;
 
 pub(crate) trait DataControl {
     fn has_device(&self) -> bool;
     fn ensure_device(&mut self, seat: &WlSeat, qh: &QueueHandle<State>);
-    fn offer(&mut self, text: &str, qh: &QueueHandle<State>);
+    fn offer(&mut self, entries: Vec<(String, Vec<u8>)>, qh: &QueueHandle<State>);
+    fn offer_primary(&mut self, entries: Vec<(String, Vec<u8>)>, qh: &QueueHandle<State>);
 }
 
 pub(crate) fn bind(globals: &GlobalList, qh: &QueueHandle<State>) -> Option<Box<dyn DataControl>> {
@@ -31,9 +31,9 @@ fn open_pipe(receive: impl FnOnce(std::os::fd::BorrowedFd<'_>)) -> io::Result<Fi
     Ok(File::from(std::os::fd::OwnedFd::from(reader)))
 }
 
-fn write_in_background(fd: std::os::fd::OwnedFd, text: String) {
+fn write_in_background(fd: std::os::fd::OwnedFd, bytes: Vec<u8>) {
     std::thread::spawn(move || {
-        let _ = File::from(fd).write_all(text.as_bytes());
+        let _ = File::from(fd).write_all(&bytes);
     });
 }
 
@@ -44,7 +44,7 @@ pub(crate) struct OfferData {
 }
 
 pub(crate) struct SourceData {
-    text: String,
+    entries: Vec<(String, Vec<u8>)>,
 }
 
 pub(crate) struct DeviceData;
@@ -55,12 +55,22 @@ macro_rules! data_control {
             manager: Manager,
             device: Option<Device>,
             source: Option<Source>,
+            primary_source: Option<Source>,
         }
 
         impl Control {
             pub fn bind(globals: &GlobalList, qh: &QueueHandle<State>) -> Option<Self> {
-                let manager = globals.bind(qh, 1..=1, ManagerData).ok()?;
-                Some(Control { manager, device: None, source: None })
+                let manager = globals.bind(qh, 1..=2, ManagerData).or_else(|_| globals.bind(qh, 1..=1, ManagerData)).ok()?;
+                Some(Control { manager, device: None, source: None, primary_source: None })
+            }
+
+            fn create_source(&self, entries: Vec<(String, Vec<u8>)>, qh: &QueueHandle<State>) -> Source {
+                let mimes: Vec<String> = entries.iter().map(|(m, _)| m.clone()).collect();
+                let source = self.manager.create_data_source(qh, SourceData { entries });
+                for mime in mimes {
+                    source.offer(mime);
+                }
+                source
             }
         }
 
@@ -75,14 +85,22 @@ macro_rules! data_control {
                 }
             }
 
-            fn offer(&mut self, text: &str, qh: &QueueHandle<State>) {
+            fn offer(&mut self, entries: Vec<(String, Vec<u8>)>, qh: &QueueHandle<State>) {
                 let Some(device) = self.device.as_ref() else { return };
-                let source = self.manager.create_data_source(qh, SourceData { text: text.to_owned() });
-                for mime in offered_mimes() {
-                    source.offer(mime.to_owned());
-                }
+                let source = self.create_source(entries, qh);
                 device.set_selection(Some(&source));
                 if let Some(old) = self.source.replace(source)
+                    && old.is_alive()
+                {
+                    old.destroy();
+                }
+            }
+
+            fn offer_primary(&mut self, entries: Vec<(String, Vec<u8>)>, qh: &QueueHandle<State>) {
+                let Some(device) = self.device.as_ref() else { return };
+                let source = self.create_source(entries, qh);
+                device.set_primary_selection(Some(&source));
+                if let Some(old) = self.primary_source.replace(source)
                     && old.is_alive()
                 {
                     old.destroy();
@@ -114,7 +132,11 @@ macro_rules! data_control {
                 _: &QueueHandle<State>,
             ) {
                 match event {
-                    source::Event::Send { fd, .. } => write_in_background(fd, self.text.clone()),
+                    source::Event::Send { mime_type, fd } => {
+                        if let Some((_, bytes)) = self.entries.iter().find(|(m, _)| *m == mime_type) {
+                            write_in_background(fd, bytes.clone());
+                        }
+                    }
                     source::Event::Cancelled if source.is_alive() => source.destroy(),
                     _ => {}
                 }
@@ -142,13 +164,25 @@ macro_rules! data_control {
                             let _ = conn.flush();
                             result
                         };
-                        state.on_data_selection(Some(mimes), &receive);
+                        state.on_data_selection(false, Some(mimes), &receive);
                         offer.destroy();
                     }
                     device::Event::Selection { id: None } => {
-                        state.on_data_selection(None, &|_| Err(io::ErrorKind::NotFound.into()));
+                        state.on_data_selection(false, None, &|_| Err(io::ErrorKind::NotFound.into()));
                     }
-                    device::Event::PrimarySelection { id: Some(offer) } => offer.destroy(),
+                    device::Event::PrimarySelection { id: Some(offer) } => {
+                        let mimes = offer.data::<OfferData>().and_then(|d| d.mimes.lock().ok().map(|m| m.clone())).unwrap_or_default();
+                        let receive = |mime: &str| {
+                            let result = open_pipe(|fd| offer.receive(mime.to_owned(), fd));
+                            let _ = conn.flush();
+                            result
+                        };
+                        state.on_data_selection(true, Some(mimes), &receive);
+                        offer.destroy();
+                    }
+                    device::Event::PrimarySelection { id: None } => {
+                        state.on_data_selection(true, None, &|_| Err(io::ErrorKind::NotFound.into()));
+                    }
                     _ => {}
                 }
             }

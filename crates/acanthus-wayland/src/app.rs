@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::ptr::NonNull;
 use std::time::{Duration, Instant};
 
-use crate::dnd::DragOutcome;
+use crate::dnd::{DragIcon, DragOutcome};
 use acanthus_core::{Signal, Vec2};
 use acanthus_render::{Gpu, GpuError};
 use acanthus_scene::{
@@ -43,7 +43,7 @@ use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibit_manager_v
 use wayland_protocols::wp::idle_inhibit::zv1::client::zwp_idle_inhibitor_v1::ZwpIdleInhibitorV1;
 
 use crate::clipboard::{
-    MAX_TEXT_BYTES, Pump, ReadJob, Selection, SystemClipboard, decode_text, is_own_offer, pick_text_mime,
+    MAX_TEXT_BYTES, Pump, ReadJob, Selection, SystemClipboard, decode_text, is_own_offer, is_text_mime, pick_read_mime,
 };
 use crate::control::{self, DataControl};
 use crate::idle_inhibit::IdleInhibitGlobal;
@@ -135,8 +135,25 @@ impl AppHandle {
 
     /// Queues a drag out of `surface` carrying `data`, started by the pointer press that has the input focus. The signal reports the outcome; a drag the compositor cannot start (no seat, no data device) is cancelled at once.
     pub fn start_drag(&self, surface: SurfaceId, data: DragData, actions: DropActions) -> Signal<DragOutcome> {
+        self.start_drag_with_icon(surface, data, actions, None)
+    }
+
+    /// Like [`AppHandle::start_drag`], attaching an optional [`DragIcon`] surface under the pointer while the drag runs.
+    pub fn start_drag_with_icon(
+        &self,
+        surface: SurfaceId,
+        data: DragData,
+        actions: DropActions,
+        icon: Option<DragIcon>,
+    ) -> Signal<DragOutcome> {
         let outcome = Signal::new(DragOutcome::Cancelled);
-        self.drags.borrow_mut().push(crate::dnd::DragRequest { surface, data, actions, outcome: outcome.clone() });
+        self.drags.borrow_mut().push(crate::dnd::DragRequest {
+            surface,
+            data,
+            actions,
+            icon,
+            outcome: outcome.clone(),
+        });
         outcome
     }
 
@@ -182,7 +199,7 @@ pub struct State {
     registry: RegistryState,
     seat_state: SeatState,
     output_state: OutputState,
-    compositor: CompositorState,
+    pub(crate) compositor: CompositorState,
     layer_shell: LayerShell,
     xdg_shell: Option<XdgShell>,
     clipboard: SystemClipboard,
@@ -367,9 +384,23 @@ impl App {
         crate::capture::start(&mut self.state, output.output.clone(), config)
     }
 
+    /// Captures a foreign toplevel window via `ext-foreign-toplevel-image-capture-source-manager-v1` and `ext-image-copy-capture-v1`.
+    pub fn capture_toplevel(
+        &mut self,
+        toplevel: &wayland_protocols::ext::foreign_toplevel_list::v1::client::ext_foreign_toplevel_handle_v1::ExtForeignToplevelHandleV1,
+        config: crate::capture::CaptureConfig,
+    ) -> Result<crate::capture::Capture, crate::capture::CaptureError> {
+        crate::capture::start_toplevel(&mut self.state, toplevel, config)
+    }
+
     /// True when the compositor offers a screen capture protocol.
     pub fn can_capture(&self) -> bool {
         self.state.captures.is_supported()
+    }
+
+    /// True when the compositor offers foreign-toplevel screen capture (`ext-foreign-toplevel-image-capture-source-manager-v1`).
+    pub fn can_capture_toplevel(&self) -> bool {
+        self.state.captures.supports_toplevel()
     }
 
     /// The desktop clipboard; every scene's text widgets already use it.
@@ -888,42 +919,52 @@ impl State {
             let Some(seat) = self.seats.first() else { return };
             control.ensure_device(seat, &self.qh);
         }
-        let Some(text) = self.clipboard.shared.pending.borrow_mut().take() else { return };
-        self.clipboard.shared.expect_own.set(true);
-        control.offer(&text, &self.qh);
+        if let Some(entries) = self.clipboard.shared.clipboard.pending.borrow_mut().take() {
+            let mimes: Vec<String> = entries.iter().map(|(m, _)| m.clone()).collect();
+            *self.clipboard.shared.clipboard.expect_own.borrow_mut() = Some(mimes);
+            control.offer(entries, &self.qh);
+        }
+        if let Some(entries) = self.clipboard.shared.primary.pending.borrow_mut().take() {
+            let mimes: Vec<String> = entries.iter().map(|(m, _)| m.clone()).collect();
+            *self.clipboard.shared.primary.expect_own.borrow_mut() = Some(mimes);
+            control.offer_primary(entries, &self.qh);
+        }
     }
 
     pub(crate) fn on_data_selection(
         &mut self,
+        primary: bool,
         mimes: Option<Vec<String>>,
         receive: &dyn Fn(&str) -> std::io::Result<std::fs::File>,
     ) {
-        let shared = &self.clipboard.shared;
-        let generation = shared.generation.get() + 1;
-        shared.generation.set(generation);
+        let slot =
+            if primary { self.clipboard.shared.primary.clone() } else { self.clipboard.shared.clipboard.clone() };
+        let generation = slot.generation.get() + 1;
+        slot.generation.set(generation);
         let Some(mimes) = mimes else {
-            shared.expect_own.set(false);
-            shared.text.borrow_mut().clear();
-            shared.selection.set(None);
+            *slot.expect_own.borrow_mut() = None;
+            slot.text.borrow_mut().clear();
+            slot.selection.set(None);
             return;
         };
-        if shared.expect_own.replace(false) && is_own_offer(&mimes) {
+        if let Some(expected) = slot.expect_own.borrow_mut().take()
+            && is_own_offer(&expected, &mimes)
+        {
             return;
         }
-        let mime = pick_text_mime(&mimes);
-        if mime.is_none() {
-            shared.text.borrow_mut().clear();
+        let chosen = pick_read_mime(&mimes);
+        if chosen.as_ref().is_none_or(|(_, is_text)| !*is_text) {
+            slot.text.borrow_mut().clear();
         }
-        shared.selection.set(Some(Selection { mime_types: mimes, text: None }));
-        let Some(mime) = mime else { return };
-        let file = match receive(mime) {
+        slot.selection.set(Some(Selection { mime_types: mimes, text: None, payloads: Vec::new() }));
+        let Some((mime, _)) = chosen else { return };
+        let file = match receive(&mime) {
             Ok(file) => file,
             Err(e) => {
                 tracing::warn!("cannot read the clipboard: {e}");
                 return;
             }
         };
-        let shared = self.clipboard.shared.clone();
         let mut job = ReadJob::default();
         let source = calloop::generic::Generic::new(file, calloop::Interest::READ, calloop::Mode::Level);
         let inserted = self.loop_handle.insert_source(source, move |_, file, _: &mut State| {
@@ -931,18 +972,23 @@ impl State {
             match job.pump(reader, MAX_TEXT_BYTES) {
                 Ok(Pump::Pending) => Ok(calloop::PostAction::Continue),
                 Ok(Pump::Done(bytes)) => {
-                    if shared.generation.get() == generation {
-                        let text = decode_text(bytes);
-                        *shared.text.borrow_mut() = text.clone();
-                        if let Some(mut selection) = shared.selection.get_untracked() {
-                            selection.text = Some(text);
-                            shared.selection.set(Some(selection));
+                    if slot.generation.get() == generation {
+                        let text = is_text_mime(&mime).then(|| decode_text(bytes.clone()));
+                        if let Some(ref text) = text {
+                            *slot.text.borrow_mut() = text.clone();
+                        }
+                        if let Some(mut selection) = slot.selection.get_untracked() {
+                            if text.is_some() {
+                                selection.text = text;
+                            }
+                            selection.payloads.push((mime.clone(), bytes));
+                            slot.selection.set(Some(selection));
                         }
                     }
                     Ok(calloop::PostAction::Remove)
                 }
                 Ok(Pump::TooLarge) => {
-                    tracing::warn!("clipboard text exceeds the size limit; ignored");
+                    tracing::warn!("clipboard payload exceeds the size limit; ignored");
                     Ok(calloop::PostAction::Remove)
                 }
                 Err(e) => {

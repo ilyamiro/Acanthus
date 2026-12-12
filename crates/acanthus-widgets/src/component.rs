@@ -7,9 +7,10 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use acanthus_core::{Color, Signal, Vec2};
-use acanthus_scene::{Flickable, NodeId, Scene};
+use acanthus_scene::{Decoded, Flickable, NodeId, Scene};
 
 /// The type of a prop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +45,8 @@ pub enum Kind {
     Point,
     /// The scrolling state of a flickable.
     Flickable,
+    /// A live decoded pixel frame signal (such as a screen capture).
+    Frame,
 }
 
 impl Kind {
@@ -65,6 +68,7 @@ impl Kind {
             Kind::Node => "node",
             Kind::Point => "point",
             Kind::Flickable => "flickable",
+            Kind::Frame => "frame",
         }
     }
 }
@@ -102,6 +106,8 @@ pub enum Prop {
     Point(Signal<Vec2>),
     /// The scrolling state of a flickable.
     Flickable(Flickable),
+    /// A live decoded pixel frame signal.
+    Frame(Signal<Option<Arc<Decoded>>>),
 }
 
 impl Prop {
@@ -123,6 +129,7 @@ impl Prop {
             Prop::Node(_) => Kind::Node,
             Prop::Point(_) => Kind::Point,
             Prop::Flickable(_) => Kind::Flickable,
+            Prop::Frame(_) => Kind::Frame,
         }
     }
 
@@ -265,6 +272,11 @@ impl PropSpec {
     /// A number prop that follows the design scale entry `scale` (`spacing.sm`, `radii.md`, ...) when it is not given, and is `fallback` when the registry has no scales.
     pub const fn scaled(name: &'static str, scale: &'static str, fallback: fn() -> Prop) -> PropSpec {
         PropSpec { name, kind: Kind::Number, default: Some(fallback), role: None, scale: Some(scale) }
+    }
+
+    /// An optional live frame signal; empty (`None`) by default.
+    pub const fn frame(name: &'static str) -> PropSpec {
+        PropSpec { name, kind: Kind::Frame, default: Some(|| Prop::Frame(Signal::new(None))), role: None, scale: None }
     }
 
     /// A prop of `kind` that must be given.
@@ -429,6 +441,17 @@ impl Props {
         match self.get(name) {
             Prop::Flickable(flickable) => flickable.clone(),
             other => panic!("prop `{name}` is a {}, not a flickable", other.kind().word()),
+        }
+    }
+
+    /// The live decoded frame prop `name`.
+    ///
+    /// # Panics
+    /// When the component did not declare `name` as a frame.
+    pub fn frame(&self, name: &str) -> Signal<Option<Arc<Decoded>>> {
+        match self.get(name) {
+            Prop::Frame(signal) => signal.clone(),
+            other => panic!("prop `{name}` is a {}, not a frame", other.kind().word()),
         }
     }
 

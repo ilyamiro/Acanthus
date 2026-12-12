@@ -284,8 +284,8 @@ impl Shortcuts {
                     handle,
                     "acanthus-shortcuts",
                     on_event,
-                    move |events, _commands: async_channel::Receiver<()>| {
-                        portal::run(bus.clone(), shortcuts.clone(), events)
+                    move |events, commands: async_channel::Receiver<()>| {
+                        portal::run(bus.clone(), shortcuts.clone(), events, commands)
                     },
                 )?;
                 Ok(Shortcuts { state, binding: Arc::default(), _thread: None, _portal: Some(portal) })
@@ -522,10 +522,23 @@ mod tests {
         ) -> zbus::Result<()>;
     }
 
+    struct FakeSession {
+        closed: mpsc::Sender<()>,
+    }
+
+    #[interface(name = "org.freedesktop.portal.Session")]
+    impl FakeSession {
+        async fn close(&self) -> zbus::fdo::Result<()> {
+            let _ = self.closed.send(());
+            Ok(())
+        }
+    }
+
     #[test]
     fn the_portal_binds_triggers_and_reports_activations() {
         let bus = TestBus::start();
         let (bound_tx, bound_rx) = mpsc::channel();
+        let (closed_tx, closed_rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::channel();
         let (fire_tx, fire_rx) = mpsc::channel::<()>();
         let address = bus.address.clone();
@@ -535,6 +548,7 @@ mod tests {
                 let connection = zbus::connection::Builder::address(address.as_str())
                     .name(SERVICE)
                     .serve_at(PATH, FakePortal { bound: bound_tx, session: session.clone() })
+                    .serve_at(session.as_str(), FakeSession { closed: closed_tx })
                     .build()
                     .await
                     .unwrap();
@@ -575,6 +589,9 @@ mod tests {
         fire_tx.send(()).unwrap();
         assert!(pump_until(&mut event_loop, || !received.borrow().is_empty()));
         assert_eq!(received.borrow().as_slice(), ["lock"]);
+
+        drop(shortcuts);
+        assert!(closed_rx.recv_timeout(Duration::from_secs(5)).is_ok());
     }
 
     #[test]

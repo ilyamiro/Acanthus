@@ -484,6 +484,7 @@ pub struct Node {
     pub(crate) link: Option<LinkHandler>,
     pub(crate) drop: Option<crate::drag::DropArea>,
     pub(crate) drag_source: Option<crate::drag::DragSource>,
+    pub(crate) drag_handler: Option<crate::drag::DragHandler>,
     pub(crate) owned: Vec<Box<dyn Any>>,
 }
 
@@ -527,6 +528,7 @@ impl Node {
             link: None,
             drop: None,
             drag_source: None,
+            drag_handler: None,
             owned: Vec::new(),
         }
     }
@@ -868,6 +870,12 @@ impl Node {
     /// Makes the node the start of drags inside the scene.
     pub fn drag_source(mut self, source: crate::drag::DragSource) -> Self {
         self.drag_source = Some(source);
+        self
+    }
+
+    /// Attaches a positional [`crate::DragHandler`] that translates this node (or its bound target signals) while dragged.
+    pub fn drag_handler(mut self, handler: crate::drag::DragHandler) -> Self {
+        self.drag_handler = Some(handler);
         self
     }
 

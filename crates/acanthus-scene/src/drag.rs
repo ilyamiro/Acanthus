@@ -274,6 +274,111 @@ impl DragSource {
     }
 }
 
+/// Which axes a positional [`DragHandler`] allows movement along.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DragAxis {
+    /// Both horizontal and vertical movement.
+    #[default]
+    Both,
+    /// Horizontal movement only.
+    X,
+    /// Vertical movement only.
+    Y,
+}
+
+type PositionChanged = Box<dyn FnMut(Vec2)>;
+
+/// Positional drag handler matching Qt Quick's `DragHandler`: dragging the node translates its target `x`/`y` signals with optional axis locks and clamping ranges.
+pub struct DragHandler {
+    /// True while a positional drag is active.
+    pub active: Signal<bool>,
+    /// Translation from the press point in logical scene pixels.
+    pub translation: Signal<Vec2>,
+    pub(crate) target_x: Option<Signal<f32>>,
+    pub(crate) target_y: Option<Signal<f32>>,
+    pub(crate) axis: DragAxis,
+    pub(crate) x_range: Option<(f32, f32)>,
+    pub(crate) y_range: Option<(f32, f32)>,
+    pub(crate) threshold: f32,
+    pub(crate) on_changed: Option<PositionChanged>,
+}
+
+impl Default for DragHandler {
+    fn default() -> Self {
+        DragHandler {
+            active: Signal::new(false),
+            translation: Signal::new(Vec2::ZERO),
+            target_x: None,
+            target_y: None,
+            axis: DragAxis::Both,
+            x_range: None,
+            y_range: None,
+            threshold: 0.0,
+            on_changed: None,
+        }
+    }
+}
+
+impl DragHandler {
+    /// Creates a positional drag handler that moves `x` and `y` when dragged.
+    pub fn new(x: Signal<f32>, y: Signal<f32>) -> DragHandler {
+        DragHandler { target_x: Some(x), target_y: Some(y), ..DragHandler::default() }
+    }
+
+    /// Creates a positional drag handler that moves the owning node's own `x` and `y` signals.
+    pub fn target_self() -> DragHandler {
+        DragHandler::default()
+    }
+
+    /// Restricts movement to `axis`.
+    pub fn axis(mut self, axis: DragAxis) -> DragHandler {
+        self.axis = axis;
+        self
+    }
+
+    /// Clamps the resulting horizontal coordinate to `[min, max]`.
+    pub fn x_range(mut self, min: f32, max: f32) -> DragHandler {
+        self.x_range = Some((min.min(max), min.max(max)));
+        self
+    }
+
+    /// Clamps the resulting vertical coordinate to `[min, max]`.
+    pub fn y_range(mut self, min: f32, max: f32) -> DragHandler {
+        self.y_range = Some((min.min(max), min.max(max)));
+        self
+    }
+
+    /// Minimum pointer movement in logical pixels before the drag begins (default `0.0`).
+    pub fn threshold(mut self, threshold: f32) -> DragHandler {
+        self.threshold = threshold.max(0.0);
+        self
+    }
+
+    /// Callback invoked with the updated `(x, y)` position whenever the drag moves.
+    pub fn on_changed(mut self, f: impl FnMut(Vec2) + 'static) -> DragHandler {
+        self.on_changed = Some(Box::new(f));
+        self
+    }
+
+    pub(crate) fn clamp_position(&self, origin: Vec2, delta: Vec2) -> Vec2 {
+        let mut x = match self.axis {
+            DragAxis::Both | DragAxis::X => origin.x + delta.x,
+            DragAxis::Y => origin.x,
+        };
+        let mut y = match self.axis {
+            DragAxis::Both | DragAxis::Y => origin.y + delta.y,
+            DragAxis::X => origin.y,
+        };
+        if let Some((min, max)) = self.x_range {
+            x = x.clamp(min, max);
+        }
+        if let Some((min, max)) = self.y_range {
+            y = y.clamp(min, max);
+        }
+        Vec2::new(x, y)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -93,6 +93,7 @@ acanthus_widgets::component::Kind::BoolEvent: variant
 acanthus_widgets::component::Kind::Color: variant 
 acanthus_widgets::component::Kind::Event: variant 
 acanthus_widgets::component::Kind::Flickable: variant 
+acanthus_widgets::component::Kind::Frame: variant 
 acanthus_widgets::component::Kind::Index: variant 
 acanthus_widgets::component::Kind::IndexEvent: variant 
 acanthus_widgets::component::Kind::Node: variant 
@@ -110,6 +111,7 @@ acanthus_widgets::component::Prop::BoolEvent: variant (Rc < dyn Fn (bool) >)
 acanthus_widgets::component::Prop::Color: variant (Signal < Color >)
 acanthus_widgets::component::Prop::Event: variant (Rc < dyn Fn () >)
 acanthus_widgets::component::Prop::Flickable: variant (Flickable)
+acanthus_widgets::component::Prop::Frame: variant (Signal < Option < Arc < Decoded > > >)
 acanthus_widgets::component::Prop::Index: variant (Signal < usize >)
 acanthus_widgets::component::Prop::IndexEvent: variant (Rc < dyn Fn (usize) >)
 acanthus_widgets::component::Prop::Node: variant (NodeId)
@@ -135,6 +137,7 @@ acanthus_widgets::component::PropSpec::bool: const fn bool (name : & 'static str
 acanthus_widgets::component::PropSpec::bool_event: const fn bool_event (name : & 'static str) -> PropSpec
 acanthus_widgets::component::PropSpec::color: const fn color (name : & 'static str , default : fn () -> Prop) -> PropSpec
 acanthus_widgets::component::PropSpec::event: const fn event (name : & 'static str) -> PropSpec
+acanthus_widgets::component::PropSpec::frame: const fn frame (name : & 'static str) -> PropSpec
 acanthus_widgets::component::PropSpec::index: const fn index (name : & 'static str , default : fn () -> Prop) -> PropSpec
 acanthus_widgets::component::PropSpec::index_event: const fn index_event (name : & 'static str) -> PropSpec
 acanthus_widgets::component::PropSpec::number: const fn number (name : & 'static str , default : fn () -> Prop) -> PropSpec
@@ -153,6 +156,7 @@ acanthus_widgets::component::Props::bool_event: fn bool_event (& self , name : &
 acanthus_widgets::component::Props::color: fn color (& self , name : & str) -> Signal < Color >
 acanthus_widgets::component::Props::event: fn event (& self , name : & str) -> Rc < dyn Fn () >
 acanthus_widgets::component::Props::flickable: fn flickable (& self , name : & str) -> Flickable
+acanthus_widgets::component::Props::frame: fn frame (& self , name : & str) -> Signal < Option < Arc < Decoded > > >
 acanthus_widgets::component::Props::index: fn index (& self , name : & str) -> Signal < usize >
 acanthus_widgets::component::Props::index_event: fn index_event (& self , name : & str) -> Rc < dyn Fn (usize) >
 acanthus_widgets::component::Props::is_given: fn is_given (& self , name : & str) -> bool
@@ -356,6 +360,7 @@ acanthus_widgets::progress::fill_width: fn fill_width (value : f32 , width : f32
 acanthus_widgets::progress::progress_bar: fn progress_bar (scene : & mut Scene , parent : NodeId , keep : & mut Keep , bar : ProgressBar) -> NodeId
 acanthus_widgets::progress::segment_x: fn segment_x (phase : f32 , width : f32) -> f32
 acanthus_widgets::progress::spinner: fn spinner (scene : & mut Scene , parent : NodeId , keep : & mut Keep , spinner : Spinner) -> NodeId
+acanthus_widgets::screencopy::ScreencopyViewComponent: struct
 acanthus_widgets::screencopy::screencopy_view: fn screencopy_view (frame : Signal < Option < Arc < Decoded > > > , fill : FillMode) -> Node
 acanthus_widgets::scrollbar::ScrollBar.color: C
 acanthus_widgets::scrollbar::ScrollBar.flickable: Flickable
@@ -644,6 +649,7 @@ impl Component for acanthus_widgets::primitives::RowComponent
 impl Component for acanthus_widgets::primitives::TextComponent
 impl Component for acanthus_widgets::progress::ProgressBarComponent
 impl Component for acanthus_widgets::progress::SpinnerComponent
+impl Component for acanthus_widgets::screencopy::ScreencopyViewComponent
 impl Component for acanthus_widgets::scrollbar::ScrollBarComponent
 impl Component for acanthus_widgets::search_field::SearchFieldComponent
 impl Component for acanthus_widgets::selector::NumberSelectorComponent
