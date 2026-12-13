@@ -8,5 +8,5 @@ mod images;
 mod renderer;
 
 pub use gpu::{DmabufDesc, DmabufError, Gpu, GpuError};
-pub use renderer::{GpuContext, Renderer};
+pub use renderer::{GpuContext, Renderer, ThreadedRenderer};
 pub use wgpu;

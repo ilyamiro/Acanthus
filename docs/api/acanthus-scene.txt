@@ -833,6 +833,7 @@ acanthus_scene::TrackCurve: enum [Clone, Copy, Debug, PartialEq]
 acanthus_scene::TrackCurve::Spring: variant { # [doc = " Current value."] current : f32 , # [doc = " Target value."] target : f32 , # [doc = " Current velocity."] velocity : f32 , # [doc = " Spring constants."] params : SpringParams , # [doc = " Accumulated sub-step remainder in seconds."] pending_s : f32 , }
 acanthus_scene::TrackCurve::Tween: variant { # [doc = " Starting value."] from : f32 , # [doc = " Target value."] to : f32 , # [doc = " Duration in seconds; zero completes immediately."] duration_s : f32 , # [doc = " Easing curve."] easing : Easing , # [doc = " Elapsed seconds so far."] elapsed_s : f32 , }
 acanthus_scene::TrackId: struct [Clone, Copy, Debug, Eq, Hash, PartialEq]
+acanthus_scene::TrackId::new: fn new (raw : u64) -> Self
 acanthus_scene::TrackSample.finished: bool
 acanthus_scene::TrackSample.id: TrackId
 acanthus_scene::TrackSample.prop: AnimatorProp

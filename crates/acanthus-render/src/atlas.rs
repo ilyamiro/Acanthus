@@ -58,7 +58,7 @@ impl ShelfPacker {
 }
 
 pub enum Lookup {
-    Hit(AtlasGlyph),
+    Hit,
     Empty,
     Full,
 }
@@ -166,12 +166,16 @@ impl GlyphAtlas {
         Some((victim, x, y))
     }
 
+    pub fn lookup_cached(&self, key: CacheKey) -> Option<AtlasGlyph> {
+        self.glyphs.get(&key).copied().flatten()
+    }
+
     pub fn get(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, fonts: &mut FontSystem, key: CacheKey) -> Lookup {
         if let Some(entry) = self.glyphs.get(&key).copied() {
             if let Some(glyph) = entry {
                 self.pages[glyph.page].used = self.frame;
             }
-            return entry.map_or(Lookup::Empty, Lookup::Hit);
+            return entry.map_or(Lookup::Empty, |_| Lookup::Hit);
         }
         let image = match acanthus_scene::axes_lookup(key.flags) {
             Some(axes) => render_with_axes(&mut self.scale, fonts, key, &axes),
@@ -225,7 +229,7 @@ impl GlyphAtlas {
         let glyph =
             AtlasGlyph { page, x, y, width: w, height: h, left: image.placement.left, top: image.placement.top, color };
         self.glyphs.insert(key, Some(glyph));
-        Lookup::Hit(glyph)
+        Lookup::Hit
     }
 }
 

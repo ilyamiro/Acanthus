@@ -26,7 +26,9 @@ acanthus_render::GpuContext::clear_external_texture: fn clear_external_texture (
 acanthus_render::GpuContext::import_dmabuf: unsafe fn import_dmabuf (& self , gpu : & Gpu , id : ImageId , frame : u32 , fd : OwnedFd , desc : & DmabufDesc ,) -> Result < () , DmabufError >
 acanthus_render::GpuContext::matches: fn matches (& self , format : wgpu :: TextureFormat , images : & ImageStore) -> bool
 acanthus_render::GpuContext::new: fn new (device : & wgpu :: Device , format : wgpu :: TextureFormat , images : ImageStore) -> Self
+acanthus_render::GpuContext::prepare_assets: fn prepare_assets (& self , device : & wgpu :: Device , queue : & wgpu :: Queue , fonts : & Fonts , primitives : & [Primitive])
 acanthus_render::GpuContext::set_external_texture: fn set_external_texture (& self , device : & wgpu :: Device , id : ImageId , frame : u32 , texture : & wgpu :: Texture)
+acanthus_render::GpuContext::threaded_renderer: fn threaded_renderer (& self , device : & wgpu :: Device) -> ThreadedRenderer
 acanthus_render::GpuError: enum [Debug, thiserror :: Error]
 acanthus_render::GpuError::Adapter: variant (# [from] wgpu :: RequestAdapterError)
 acanthus_render::GpuError::Device: variant (# [from] wgpu :: RequestDeviceError)
@@ -36,3 +38,6 @@ acanthus_render::Renderer::new: fn new (device : & wgpu :: Device , format : wgp
 acanthus_render::Renderer::render: fn render (& mut self , device : & wgpu :: Device , queue : & wgpu :: Queue , target : & wgpu :: TextureView , size : (u32 , u32) , primitives : & [Primitive] , clear : Color ,)
 acanthus_render::Renderer::reused_layers: fn reused_layers (& self) -> usize
 acanthus_render::Renderer::with_context: fn with_context (device : & wgpu :: Device , ctx : GpuContext , fonts : Fonts) -> Self
+acanthus_render::ThreadedRenderer: struct
+acanthus_render::ThreadedRenderer::render_prepared: fn render_prepared (& mut self , device : & wgpu :: Device , queue : & wgpu :: Queue , target : & wgpu :: TextureView , size : (u32 , u32) , primitives : & [Primitive] , clear : Color ,)
+acanthus_render::ThreadedRenderer::reused_layers: fn reused_layers (& self) -> usize

@@ -1,10 +1,9 @@
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::os::unix::io::OwnedFd;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use acanthus_core::{Affine2, Color, Rect};
 use acanthus_scene::{
@@ -350,28 +349,31 @@ pub(crate) struct Shared {
 
 /// Pipelines, glyph atlas and image textures shared by renderers that draw to the same texture format with the same image store. Cloning shares them.
 #[derive(Clone)]
-pub struct GpuContext(Rc<RefCell<Shared>>);
+pub struct GpuContext {
+    shared: Arc<Mutex<Shared>>,
+    images: ImageStore,
+}
 
 impl GpuContext {
     /// Builds the pipelines for `format` on `device`, with images resolved through `images`.
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, images: ImageStore) -> Self {
-        GpuContext(Rc::new(RefCell::new(Shared::new(device, format, images))))
+        GpuContext { shared: Arc::new(Mutex::new(Shared::new(device, format))), images }
     }
 
     /// True when the context was built for this `format` and this image store.
     pub fn matches(&self, format: wgpu::TextureFormat, images: &ImageStore) -> bool {
-        let shared = self.0.borrow();
-        shared.format == format && shared.images.store().ptr_eq(images)
+        let shared = self.shared.lock().unwrap();
+        shared.format == format && self.images.ptr_eq(images)
     }
 
     /// Binds a GPU texture directly to `(id, frame)`, bypassing CPU pixel uploads when drawing that image or video frame.
     pub fn set_external_texture(&self, device: &wgpu::Device, id: ImageId, frame: u32, texture: &wgpu::Texture) {
-        self.0.borrow_mut().images.insert_external(device, id, frame, texture);
+        self.shared.lock().unwrap().images.insert_external(device, id, frame, texture);
     }
 
     /// Removes any external GPU texture override bound to `(id, frame)`.
     pub fn clear_external_texture(&self, id: ImageId, frame: u32) {
-        self.0.borrow_mut().images.remove_external(id, frame);
+        self.shared.lock().unwrap().images.remove_external(id, frame);
     }
 
     /// Imports a Linux DMA-buf through `gpu` and binds the resulting texture to `(id, frame)` for zero-copy rendering.
@@ -391,12 +393,45 @@ impl GpuContext {
         self.set_external_texture(&gpu.device, id, frame, &texture);
         Ok(())
     }
+
+    /// Rasterises any uncached glyphs and uploads any uncached images referenced by `primitives` on the UI thread before handing the display list to a [`ThreadedRenderer`].
+    pub fn prepare_assets(&self, device: &wgpu::Device, queue: &wgpu::Queue, fonts: &Fonts, primitives: &[Primitive]) {
+        let mut shared = self.shared.lock().unwrap();
+        shared.images.collect_garbage(&self.images);
+        shared.atlas.begin_frame();
+        let mut font_sys = fonts.system();
+        let mut upload = |shared: &mut Shared| -> bool {
+            for prim in primitives {
+                match prim {
+                    Primitive::Image(d) => {
+                        let _ = shared.images.bind_group(device, queue, &self.images, d.id, d.frame, d.mipmap);
+                    }
+                    Primitive::Glyph(g) => {
+                        if matches!(shared.atlas.get(device, queue, &mut font_sys, g.key), Lookup::Full) {
+                            return false;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            true
+        };
+        if !upload(&mut shared) {
+            tracing::debug!("glyph atlas full; rebuilding");
+            shared.atlas.clear();
+            let _ = upload(&mut shared);
+        }
+    }
+
+    /// Creates a `Send` renderer sharing this context's pipelines, glyph atlas, and uploaded textures for submission on a dedicated render thread.
+    pub fn threaded_renderer(&self, device: &wgpu::Device) -> ThreadedRenderer {
+        ThreadedRenderer::new(device, self.shared.clone())
+    }
 }
 
-/// Draws display lists of a [`Scene`](acanthus_scene::Scene) to a texture, caching unchanged layers between frames.
-pub struct Renderer {
-    ctx: GpuContext,
-    fonts: Fonts,
+/// `Send` GPU renderer that encodes and submits pre-uploaded display lists on a dedicated render thread.
+pub struct ThreadedRenderer {
+    shared: Arc<Mutex<Shared>>,
     globals: UniformRing,
     effect_params: UniformRing,
     textures: Vec<LayerTexture>,
@@ -418,9 +453,16 @@ pub struct Renderer {
     pending: Vec<(u32, Option<u32>)>,
 }
 
+/// Draws display lists of a [`Scene`](acanthus_scene::Scene) to a texture, caching unchanged layers between frames.
+pub struct Renderer {
+    ctx: GpuContext,
+    fonts: Fonts,
+    inner: ThreadedRenderer,
+}
+
 impl Shared {
-    fn new(device: &wgpu::Device, format: wgpu::TextureFormat, images: ImageStore) -> Self {
-        let images = GpuImages::new(device, images);
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let images = GpuImages::new(device);
         let globals_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("acanthus globals"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -670,18 +712,43 @@ impl Renderer {
 
     /// Creates a renderer on a shared context, so several surfaces share one atlas and one set of pipelines.
     pub fn with_context(device: &wgpu::Device, ctx: GpuContext, fonts: Fonts) -> Self {
+        let inner = ctx.threaded_renderer(device);
+        Renderer { ctx, fonts, inner }
+    }
+
+    /// Renders `primitives` into `target` of `size` pixels after clearing it to `clear`, and submits the commands.
+    pub fn render(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        target: &wgpu::TextureView,
+        size: (u32, u32),
+        primitives: &[Primitive],
+        clear: Color,
+    ) {
+        self.ctx.prepare_assets(device, queue, &self.fonts, primitives);
+        self.inner.render_prepared(device, queue, target, size, primitives, clear);
+    }
+
+    /// The number of layers the last frame reused from the cache.
+    pub fn reused_layers(&self) -> usize {
+        self.inner.reused_layers()
+    }
+}
+
+impl ThreadedRenderer {
+    fn new(device: &wgpu::Device, shared: Arc<Mutex<Shared>>) -> Self {
         let (globals_layout, blur_layout, data_layout, generation) = {
-            let shared = ctx.0.borrow();
+            let guard = shared.lock().unwrap();
             (
-                shared.globals_layout.clone(),
-                shared.blur_layout.clone(),
-                shared.data_layout.clone(),
-                shared.atlas.generation(),
+                guard.globals_layout.clone(),
+                guard.blur_layout.clone(),
+                guard.data_layout.clone(),
+                guard.atlas.generation(),
             )
         };
-        Renderer {
-            ctx,
-            fonts,
+        ThreadedRenderer {
+            shared,
             globals: UniformRing::new(device, globals_layout, std::mem::size_of::<Globals>() as u64),
             effect_params: UniformRing::new(device, blur_layout, std::mem::size_of::<AdjustParams>() as u64),
             atlas_generation: generation,
@@ -704,8 +771,8 @@ impl Renderer {
         }
     }
 
-    /// Renders `primitives` into `target` of `size` pixels after clearing it to `clear`, and submits the commands.
-    pub fn render(
+    /// Renders `primitives` whose glyphs and images were uploaded via [`GpuContext::prepare_assets`] into `target`, and submits the command buffer.
+    pub fn render_prepared(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -714,24 +781,14 @@ impl Renderer {
         primitives: &[Primitive],
         clear: Color,
     ) {
-        {
-            let mut shared = self.ctx.0.borrow_mut();
-            shared.images.collect_garbage();
-            shared.atlas.begin_frame();
-        }
-        if !self.prepare(device, queue, primitives, size) {
-            tracing::debug!("glyph atlas full; rebuilding");
-            self.ctx.0.borrow_mut().atlas.clear();
-            self.prepare(device, queue, primitives, size);
-        }
-        let generation = self.ctx.0.borrow().atlas.generation();
+        self.prepare_cached(primitives, size);
+        let generation = self.shared.lock().unwrap().atlas.generation();
         if generation != self.atlas_generation {
             self.atlas_generation = generation;
             self.cache.clear();
         }
         self.plan_textures(device);
-        let ctx = self.ctx.clone();
-        let shared = ctx.0.borrow();
+        let shared = self.shared.lock().unwrap();
 
         self.globals.reserve(device, self.segments.len() as u64);
         for (index, segment) in self.segments.iter().enumerate() {
@@ -829,6 +886,7 @@ impl Renderer {
             }
         }
         queue.submit(Some(encoder.finish()));
+        drop(shared);
         self.store_cache();
     }
 
@@ -965,21 +1023,12 @@ impl Renderer {
     }
 
     fn create_layer(&self, device: &wgpu::Device, size: (u32, u32)) -> LayerTexture {
-        {
-            let shared = self.ctx.0.borrow();
-            make_layer(device, shared.format, &shared.images, size)
-        }
+        let shared = self.shared.lock().unwrap();
+        make_layer(device, shared.format, &shared.images, size)
     }
 
-    fn prepare(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        primitives: &[Primitive],
-        size: (u32, u32),
-    ) -> bool {
-        let ctx = self.ctx.clone();
-        let mut shared = ctx.0.borrow_mut();
+    fn prepare_cached(&mut self, primitives: &[Primitive], size: (u32, u32)) {
+        let shared = self.shared.lock().unwrap();
         self.quads.clear();
         self.effect_instances.clear();
         self.effect_data.clear();
@@ -988,7 +1037,6 @@ impl Renderer {
         self.segments.clear();
         self.segments.push(Segment::new([0, 0], size, LayerFx::default(), false, None));
         let mut open = vec![0usize];
-        let mut fonts = self.fonts.system();
         for prim in primitives {
             let current = *open.last().unwrap();
             let pass = match prim {
@@ -1018,7 +1066,7 @@ impl Renderer {
                     Pass::Effect(d.effect, sources)
                 }
                 Primitive::Image(d) => {
-                    if shared.images.bind_group(device, queue, d.id, d.frame, d.mipmap).is_none() {
+                    if shared.images.bind_group_cached(d.id, d.frame).is_none() {
                         continue;
                     }
                     let instance = image_instance(d);
@@ -1029,15 +1077,14 @@ impl Renderer {
                     self.image_instances.push(instance);
                     Pass::Image(d.id, d.frame)
                 }
-                Primitive::Glyph(g) => match shared.atlas.get(device, queue, &mut fonts, g.key) {
-                    Lookup::Hit(entry) => {
+                Primitive::Glyph(g) => match shared.atlas.lookup_cached(g.key) {
+                    Some(entry) => {
                         let instance = glyph_instance(g, &entry);
                         self.segments[current].feed(3, bytemuck::bytes_of(&instance));
                         self.glyphs.push(instance);
                         Pass::Glyphs(entry.page)
                     }
-                    Lookup::Empty => continue,
-                    Lookup::Full => return false,
+                    None => continue,
                 },
                 Primitive::LayerBegin(begin) => {
                     let index = self.segments.len();
@@ -1106,7 +1153,6 @@ impl Renderer {
                 _ => batches.push((pass, index..index + 1)),
             }
         }
-        true
     }
 }
 

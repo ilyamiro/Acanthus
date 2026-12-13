@@ -51,9 +51,11 @@ use crate::lazy::LazyGate;
 use crate::lock::{LockConfig, LockMachine, LockPhase, OnLocked, reconcile};
 use crate::output::OutputInfo;
 use crate::popup::PopupConfig;
+use crate::render_thread::RenderThread;
 use crate::scale::{FractionalData, ScaleGlobal, ScaleManagers, ScaleObjects};
 use crate::surface::{LayerConfig, Role, SurfaceWindow, Toplevel};
 use crate::window::{WindowCommand, WindowConfig, WindowState, resolve_size};
+use slotmap::Key as _;
 
 slotmap::new_key_type! {
     /// Identifies a surface of the application.
@@ -227,6 +229,7 @@ pub struct State {
     pub(crate) captures: crate::capture::Captures,
     pub(crate) dnd: crate::dnd::Dnd,
     pub(crate) ime: crate::ime::Ime,
+    render_thread: Option<RenderThread>,
     pub(crate) surfaces: slotmap::SlotMap<SurfaceId, SurfaceWindow>,
     gpu: Option<Gpu>,
     fonts: Fonts,
@@ -300,6 +303,7 @@ impl App {
             captures: crate::capture::Captures::bind(&globals, &qh),
             dnd: crate::dnd::Dnd::bind(&globals, &qh),
             ime: crate::ime::Ime::bind(&globals, &qh),
+            render_thread: None,
             surfaces: slotmap::SlotMap::with_key(),
             gpu: None,
             fonts: Fonts::new(),
@@ -517,6 +521,11 @@ impl State {
         self.surfaces.get_mut(id).map(|s| &mut s.scene)
     }
 
+    /// Active render thread owning GPU submission and render-only animation tracks, once the GPU is initialised.
+    pub fn render_thread(&self) -> Option<&RenderThread> {
+        self.render_thread.as_ref()
+    }
+
     fn create_wgpu_surface(
         &mut self,
         wl: &wl_surface::WlSurface,
@@ -533,7 +542,10 @@ impl State {
         };
         let surface = unsafe { instance.create_surface_unsafe(target) }.map_err(GpuError::from)?;
         if self.gpu.is_none() {
-            self.gpu = Some(pollster::block_on(Gpu::new(instance, Some(&surface)))?);
+            let gpu = pollster::block_on(Gpu::new(instance, Some(&surface)))?;
+            let rt = RenderThread::spawn(gpu.device.clone(), gpu.queue.clone(), Duration::from_millis(16));
+            self.render_thread = Some(rt);
+            self.gpu = Some(gpu);
         }
         Ok(surface)
     }
@@ -587,18 +599,29 @@ impl State {
         self.apply_layer_geometry();
         if self.gpu.as_ref().is_none_or(Gpu::is_lost) && !self.surfaces.is_empty() {
             tracing::info!("reopening the GPU device and rebuilding every surface");
+            self.render_thread = None;
             self.gpu = None;
             let all: Vec<SurfaceId> = self.surfaces.keys().collect();
             self.rebuild_surfaces(all);
         }
-        let Some(gpu) = self.gpu.as_ref() else { return };
+        let (Some(gpu), Some(rt)) = (self.gpu.as_ref(), self.render_thread.as_ref()) else { return };
         for surface in self.surfaces.values_mut() {
             if surface.wants_frame() {
-                surface.draw(gpu, &self.qh);
+                surface.draw(gpu, rt, &self.qh);
             }
         }
         self.apply_opaque_regions();
-        let lost: Vec<SurfaceId> = self.surfaces.iter().filter(|(_, s)| s.lost).map(|(id, _)| id).collect();
+        let lost: Vec<SurfaceId> = self
+            .render_thread
+            .as_ref()
+            .map(|rt| {
+                rt.drain_lost()
+                    .into_iter()
+                    .map(|k| SurfaceId::from(slotmap::KeyData::from_ffi(k)))
+                    .filter(|id| self.surfaces.contains_key(*id))
+                    .collect()
+            })
+            .unwrap_or_default();
         if !lost.is_empty() {
             self.rebuild_surfaces(lost);
         }
@@ -606,6 +629,9 @@ impl State {
 
     fn rebuild_surfaces(&mut self, ids: Vec<SurfaceId>) {
         for id in ids {
+            if let Some(rt) = &self.render_thread {
+                rt.detach(id.data().as_ffi());
+            }
             let Some(wl) = self.surfaces.get(id).map(|s| s.wl_surface().clone()) else { continue };
             let fresh = match self.create_wgpu_surface(&wl) {
                 Ok(fresh) => fresh,
@@ -614,13 +640,22 @@ impl State {
                     return;
                 }
             };
-            let (Some(surface), Some(gpu)) = (self.surfaces.get_mut(id), self.gpu.as_ref()) else { continue };
-            surface.wgpu_surface = fresh;
-            surface.renderer = None;
-            surface.lost = false;
+            let (Some(surface), Some(gpu), Some(rt)) =
+                (self.surfaces.get_mut(id), self.gpu.as_ref(), self.render_thread.as_ref())
+            else {
+                continue;
+            };
+            let key = id.data().as_ffi();
+            let config = gpu.surface_config(&fresh, surface.size.0.max(1), surface.size.1.max(1));
+            let ctx = gpu.context(config.format, surface.scene.images());
+            let renderer = ctx.threaded_renderer(&gpu.device);
+            rt.attach_wayland(key, fresh, config.clone(), renderer);
+            surface.surface_key = key;
+            surface.config = config;
+            surface.ctx = Some(ctx);
             surface.frame_pending = false;
             if surface.configured {
-                surface.reconfigure(gpu);
+                surface.reconfigure(gpu, rt);
             }
         }
     }
@@ -767,10 +802,15 @@ impl State {
         scene.set_window_focus(false);
         scene.set_clipboard_backend(std::rc::Rc::new(self.clipboard.clone()));
         build(&mut scene);
-        self.surfaces.insert(SurfaceWindow {
-            wgpu_surface,
-            renderer: None,
-            config: None,
+        let gpu = self.gpu.as_ref().expect("gpu initialised before inserting window");
+        let rt = self.render_thread.as_ref().expect("render thread initialised with gpu");
+        let config = gpu.surface_config(&wgpu_surface, size.0.max(1), size.1.max(1));
+        let ctx = gpu.context(config.format, scene.images());
+        let renderer = ctx.threaded_renderer(&gpu.device);
+        let id = self.surfaces.insert(SurfaceWindow {
+            surface_key: 0,
+            ctx: Some(ctx),
+            config: config.clone(),
             scale_objects,
             role,
             parent,
@@ -785,13 +825,16 @@ impl State {
             configured: false,
             frame_pending: false,
             dirty: true,
-            lost: false,
             applied_region: None,
             applied_opaque: None,
             applied_keyboard: None,
             applied_raised: None,
             applied_geometry: None,
-        })
+        });
+        let key = id.data().as_ffi();
+        self.surfaces[id].surface_key = key;
+        rt.attach_wayland(key, wgpu_surface, config, renderer);
+        id
     }
 
     fn create_layer(&mut self, config: LayerConfig, build: impl FnOnce(&mut Scene)) -> Result<SurfaceId, AppError> {
@@ -1139,6 +1182,9 @@ impl State {
         if self.keyboard_focus == Some(id) {
             self.keyboard_focus = None;
         }
+        if let Some(rt) = &self.render_thread {
+            rt.detach(id.data().as_ffi());
+        }
         self.surfaces.remove(id);
     }
 
@@ -1213,9 +1259,9 @@ impl State {
         let surface = &mut self.surfaces[id];
         if surface.set_fractional_scale(scale)
             && surface.configured
-            && let Some(gpu) = self.gpu.as_ref()
+            && let (Some(gpu), Some(rt)) = (self.gpu.as_ref(), self.render_thread.as_ref())
         {
-            surface.reconfigure(gpu);
+            surface.reconfigure(gpu, rt);
         }
     }
 
@@ -1249,9 +1295,9 @@ impl CompositorHandler for State {
         let Some(id) = self.surface_by_wl(wl) else { return };
         let surface = &mut self.surfaces[id];
         if surface.set_integer_scale(factor)
-            && let (true, Some(gpu)) = (surface.configured, self.gpu.as_ref())
+            && let (true, Some(gpu), Some(rt)) = (surface.configured, self.gpu.as_ref(), self.render_thread.as_ref())
         {
-            surface.reconfigure(gpu);
+            surface.reconfigure(gpu, rt);
         }
     }
 
@@ -1340,8 +1386,8 @@ impl LayerShellHandler for State {
         let (w, h) = configure.new_size;
         surface.size = (if w == 0 { surface.requested.0 } else { w }, if h == 0 { surface.requested.1 } else { h });
         surface.configured = true;
-        if let Some(gpu) = self.gpu.as_ref() {
-            surface.reconfigure(gpu);
+        if let (Some(gpu), Some(rt)) = (self.gpu.as_ref(), self.render_thread.as_ref()) {
+            surface.reconfigure(gpu, rt);
         }
     }
 }
@@ -1381,8 +1427,8 @@ impl SessionLockHandler for State {
             surface.size = (w, h);
         }
         surface.configured = true;
-        if let Some(gpu) = self.gpu.as_ref() {
-            surface.reconfigure(gpu);
+        if let (Some(gpu), Some(rt)) = (self.gpu.as_ref(), self.render_thread.as_ref()) {
+            surface.reconfigure(gpu, rt);
         }
     }
 }
@@ -1691,8 +1737,8 @@ impl WindowHandler for State {
             toplevel.state.set(state);
         }
         surface.configured = true;
-        if let Some(gpu) = self.gpu.as_ref() {
-            surface.reconfigure(gpu);
+        if let (Some(gpu), Some(rt)) = (self.gpu.as_ref(), self.render_thread.as_ref()) {
+            surface.reconfigure(gpu, rt);
         }
     }
 }
@@ -1706,8 +1752,8 @@ impl PopupHandler for State {
         }
         popup.xdg_surface().set_window_geometry(0, 0, surface.size.0 as i32, surface.size.1 as i32);
         surface.configured = true;
-        if let Some(gpu) = self.gpu.as_ref() {
-            surface.reconfigure(gpu);
+        if let (Some(gpu), Some(rt)) = (self.gpu.as_ref(), self.render_thread.as_ref()) {
+            surface.reconfigure(gpu, rt);
         }
     }
 

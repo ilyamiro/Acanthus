@@ -150,6 +150,19 @@ acanthus_wayland::PopupEdge::TopLeft: variant
 acanthus_wayland::PopupEdge::TopRight: variant 
 acanthus_wayland::PresentPolicy: enum [Clone, Copy, Debug, Default, Eq, PartialEq]
 acanthus_wayland::PresentPolicy::FullCommit: variant 
+acanthus_wayland::RenderThread: struct
+acanthus_wayland::RenderThread::attach_offscreen: fn attach_offscreen (& self , key : u64 , view : wgpu :: TextureView , size : (u32 , u32) , renderer : ThreadedRenderer)
+acanthus_wayland::RenderThread::cancel_track: fn cancel_track (& self , key : u64 , id : TrackId)
+acanthus_wayland::RenderThread::detach: fn detach (& self , key : u64)
+acanthus_wayland::RenderThread::drain_lost: fn drain_lost (& self) -> Vec < u64 >
+acanthus_wayland::RenderThread::drain_samples: fn drain_samples (& self) -> Vec < TrackSample >
+acanthus_wayland::RenderThread::frame_log: fn frame_log (& self) -> Vec < FrameRecord >
+acanthus_wayland::RenderThread::next_track_id: fn next_track_id (& self) -> TrackId
+acanthus_wayland::RenderThread::spawn: fn spawn (device : wgpu :: Device , queue : wgpu :: Queue , frame_interval : Duration) -> Self
+acanthus_wayland::RenderThread::submit_frame: fn submit_frame (& self , key : u64 , primitives : Vec < Primitive > , size : (u32 , u32) , clear : Color)
+acanthus_wayland::RenderThread::submit_track: fn submit_track (& self , key : u64 , range : Range < usize > , track : RenderTrack) -> TrackId
+acanthus_wayland::RenderThread::submitted_frames: fn submitted_frames (& self) -> u64
+acanthus_wayland::RenderThread::wakeups: fn wakeups (& self) -> u64
 acanthus_wayland::ResizeEdge: enum [Clone, Copy, Debug, Eq, PartialEq]
 acanthus_wayland::ResizeEdge::Bottom: variant 
 acanthus_wayland::ResizeEdge::BottomLeft: variant 
@@ -165,6 +178,7 @@ acanthus_wayland::Selection.text: Option < String >
 acanthus_wayland::Selection: struct [Clone, Debug, Default, Eq, PartialEq]
 acanthus_wayland::Selection::bytes: fn bytes (& self , mime : & str) -> Option < & [u8] >
 acanthus_wayland::State: struct
+acanthus_wayland::State::render_thread: fn render_thread (& self) -> Option < & RenderThread >
 acanthus_wayland::State::scene_mut: fn scene_mut (& mut self , id : SurfaceId) -> Option < & mut Scene >
 acanthus_wayland::SystemClipboard: struct [Clone]
 acanthus_wayland::SystemClipboard::primary_selection: fn primary_selection (& self) -> Signal < Option < Selection > >
@@ -214,6 +228,7 @@ impl CompositorHandler for acanthus_wayland::State
 impl Default for acanthus_wayland::CaptureConfig
 impl Default for acanthus_wayland::LockConfig
 impl Drop for acanthus_wayland::Capture
+impl Drop for acanthus_wayland::RenderThread
 impl KeyboardHandler for acanthus_wayland::State
 impl LayerShellHandler for acanthus_wayland::State
 impl OutputHandler for acanthus_wayland::State

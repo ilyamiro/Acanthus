@@ -16,6 +16,13 @@ const SPRING_STEP: f32 = 0.016;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TrackId(u64);
 
+impl TrackId {
+    /// Creates a track identifier from a caller-supplied non-zero integer.
+    pub fn new(raw: u64) -> Self {
+        TrackId(raw)
+    }
+}
+
 /// Render-only property that can be driven directly by the render thread without waiting on UI work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AnimatorProp {

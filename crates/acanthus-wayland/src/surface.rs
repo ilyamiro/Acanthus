@@ -1,5 +1,5 @@
 use acanthus_core::{Color, Rect, Vec2};
-use acanthus_render::{Gpu, Renderer, wgpu};
+use acanthus_render::{Gpu, GpuContext, wgpu};
 use acanthus_scene::Scene;
 use smithay_client_toolkit::compositor::FrameCallbackData;
 use smithay_client_toolkit::session_lock::SessionLockSurface;
@@ -11,6 +11,7 @@ use wayland_client::QueueHandle;
 use wayland_client::protocol::{wl_output, wl_surface};
 
 use crate::app::{State, SurfaceId};
+use crate::render_thread::RenderThread;
 use crate::scale::{ScaleObjects, buffer_size};
 
 /// Frame presentation strategy for Wayland surfaces.
@@ -132,9 +133,9 @@ pub(crate) struct Toplevel {
 }
 
 pub(crate) struct SurfaceWindow {
-    pub wgpu_surface: wgpu::Surface<'static>,
-    pub renderer: Option<Renderer>,
-    pub config: Option<wgpu::SurfaceConfiguration>,
+    pub surface_key: u64,
+    pub ctx: Option<GpuContext>,
+    pub config: wgpu::SurfaceConfiguration,
     pub scale_objects: Option<ScaleObjects>,
     pub role: Role,
     pub parent: Option<SurfaceId>,
@@ -149,7 +150,6 @@ pub(crate) struct SurfaceWindow {
     pub configured: bool,
     pub frame_pending: bool,
     pub dirty: bool,
-    pub lost: bool,
     pub applied_region: Option<Vec<Rect>>,
     pub applied_opaque: Option<Vec<Rect>>,
     pub applied_keyboard: Option<bool>,
@@ -178,16 +178,20 @@ impl SurfaceWindow {
         changed
     }
 
-    pub fn reconfigure(&mut self, gpu: &Gpu) {
+    pub fn reconfigure(&mut self, gpu: &Gpu, render_thread: &RenderThread) {
         let (w, h) = (self.size.0.max(1), self.size.1.max(1));
         let (bw, bh) = buffer_size((w, h), self.scale);
-        let config = gpu.surface_config(&self.wgpu_surface, bw, bh);
-        self.wgpu_surface.configure(&gpu.device, &config);
-        if self.config.as_ref().is_none_or(|c| c.format != config.format) || self.renderer.is_none() {
-            let context = gpu.context(config.format, self.scene.images());
-            self.renderer = Some(Renderer::with_context(&gpu.device, context, self.scene.fonts().clone()));
-        }
-        self.config = Some(config);
+        self.config.width = bw.max(1);
+        self.config.height = bh.max(1);
+        let new_renderer = if self.ctx.is_none() {
+            let ctx = gpu.context(self.config.format, self.scene.images());
+            let renderer = ctx.threaded_renderer(&gpu.device);
+            self.ctx = Some(ctx);
+            Some(renderer)
+        } else {
+            None
+        };
+        render_thread.reconfigure_wayland(self.surface_key, &gpu.device, self.config.clone(), new_renderer);
         let wl = self.role.wl_surface();
         match (&self.scale_objects, self.fractional) {
             (Some(objects), true) => {
@@ -199,40 +203,28 @@ impl SurfaceWindow {
         self.scene.set_viewport(Vec2::new(w as f32, h as f32), self.scale);
         self.dirty = true;
     }
+
     pub fn wants_frame(&self) -> bool {
         self.configured && !self.frame_pending && (self.dirty || self.scene.needs_frame())
     }
 
-    pub fn draw(&mut self, gpu: &Gpu, qh: &QueueHandle<State>) {
+    pub fn draw(&mut self, gpu: &Gpu, render_thread: &RenderThread, qh: &QueueHandle<State>) {
+        let fonts = self.scene.fonts().clone();
         let frame = self.scene.frame();
         if !frame.changed && !self.dirty {
             return;
         }
-        let (Some(renderer), Some(config)) = (self.renderer.as_mut(), self.config.as_ref()) else { return };
-        let texture = match self.wgpu_surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
-            wgpu::CurrentSurfaceTexture::Outdated => {
-                tracing::debug!("surface outdated; reconfiguring");
-                self.wgpu_surface.configure(&gpu.device, config);
-                self.dirty = true;
-                return;
-            }
-            wgpu::CurrentSurfaceTexture::Lost => {
-                tracing::debug!("surface lost; recreating");
-                self.lost = true;
-                return;
-            }
-            other => {
-                tracing::warn!(status = ?std::mem::discriminant(&other), "could not acquire surface texture");
-                return;
-            }
-        };
-        let view = texture.texture.create_view(&wgpu::TextureViewDescriptor::default());
-        renderer.render(&gpu.device, &gpu.queue, &view, (config.width, config.height), frame.primitives, self.clear);
+        let Some(ctx) = self.ctx.as_ref() else { return };
+        ctx.prepare_assets(&gpu.device, &gpu.queue, &fonts, frame.primitives);
         let wl = self.role.wl_surface();
         wl.frame(qh, FrameCallbackData(wl.clone()));
         self.frame_pending = true;
         self.dirty = false;
-        gpu.queue.present(texture);
+        render_thread.submit_frame(
+            self.surface_key,
+            frame.primitives.to_vec(),
+            (self.config.width, self.config.height),
+            self.clear,
+        );
     }
 }

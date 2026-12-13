@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use acanthus_scene::{ImageId, ImageStore};
 
 pub struct GpuImages {
-    store: ImageStore,
     layout: wgpu::BindGroupLayout,
     clamped: wgpu::Sampler,
     repeated: wgpu::Sampler,
@@ -12,7 +11,7 @@ pub struct GpuImages {
 }
 
 impl GpuImages {
-    pub fn new(device: &wgpu::Device, store: ImageStore) -> Self {
+    pub fn new(device: &wgpu::Device) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("acanthus image"),
             entries: &[
@@ -53,17 +52,12 @@ impl GpuImages {
             })
         };
         GpuImages {
-            store,
             layout,
             clamped: sampler(wgpu::AddressMode::ClampToEdge),
             repeated: sampler(wgpu::AddressMode::Repeat),
             entries: HashMap::new(),
             external: HashMap::new(),
         }
-    }
-
-    pub fn store(&self) -> &ImageStore {
-        &self.store
     }
 
     pub fn layout(&self) -> &wgpu::BindGroupLayout {
@@ -92,8 +86,7 @@ impl GpuImages {
         self.external.remove(&(id, frame));
     }
 
-    pub fn collect_garbage(&mut self) {
-        let store = &self.store;
+    pub fn collect_garbage(&mut self, store: &ImageStore) {
         self.entries.retain(|(id, _), _| store.get(*id).is_some());
         self.external.retain(|(id, _), _| store.get(*id).is_some());
     }
@@ -106,6 +99,7 @@ impl GpuImages {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        store: &ImageStore,
         id: ImageId,
         frame: u32,
         mipmap: bool,
@@ -114,7 +108,7 @@ impl GpuImages {
             return self.external.get(&(id, frame));
         }
         if self.entries.get(&(id, frame)).is_none_or(|(_, mipped)| mipmap && !mipped) {
-            let decoded = self.store.get(id)?;
+            let decoded = store.get(id)?;
             let size = wgpu::Extent3d { width: decoded.width, height: decoded.height, depth_or_array_layers: 1 };
             let levels = if mipmap {
                 mip_chain(decoded.width, decoded.height, decoded.frame_rgba(frame as usize))
