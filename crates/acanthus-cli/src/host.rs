@@ -18,7 +18,9 @@ use acanthus_widgets::standard_registry;
 use rustix::process::{Pid, Signal, kill_process, test_kill_process};
 use serde_json::{Value as JsonValue, json};
 
+#[cfg(test)]
 use crate::Declared;
+use crate::services::HostGlobals;
 
 pub(crate) const DEFAULT_NAME: &str = "default";
 const FILE: &str = "shell.acn";
@@ -376,11 +378,15 @@ pub(crate) fn run_window(
     let mut app = App::new().map_err(|e| e.to_string())?;
     let theme = Theme::new();
     let tokens = theme.tokens;
+    let theme_for_colors = theme.clone();
     let registry = Rc::new(
-        standard_registry().with_colors(move |name| theme.role(name)).with_scales(move |scale| tokens.scale(scale)),
+        standard_registry()
+            .with_colors(move |name| theme_for_colors.role(name))
+            .with_scales(move |scale| tokens.scale(scale)),
     );
     let functions = host_functions(&path, &actions);
-    let hot = Rc::new(RefCell::new(Hot::new(path, registry, Rc::new(functions), Rc::new(Declared(globals)))));
+    let host_globals = Rc::new(HostGlobals::new(app.loop_handle(), theme, globals));
+    let hot = Rc::new(RefCell::new(Hot::new(path, registry, Rc::new(functions), host_globals)));
     hot.borrow_mut().watch(&app.loop_handle()).map_err(|e| e.to_string())?;
     let stats = Rc::new(RefCell::new(Vec::<FrameSample>::new()));
     let _crash = socket.as_ref().map(|sock| {

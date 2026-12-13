@@ -17,12 +17,23 @@ acanthus-io.workspace = true
 acanthus-markup.workspace = true
 acanthus-runtime.workspace = true
 acanthus-scene.workspace = true
+acanthus-services = { workspace = true, optional = true, default-features = false }
 acanthus-wayland.workspace = true
 acanthus-widgets.workspace = true
+calloop.workspace = true
 rustix.workspace = true
 serde_json.workspace = true
 
+[features]
+default = ["services"]
+services = ["upower", "mpris", "network", "bluetooth", "pipewire", "power-profiles"]
+upower = ["dep:acanthus-services", "acanthus-services/upower"]
+mpris = ["dep:acanthus-services", "acanthus-services/mpris"]
+network = ["dep:acanthus-services", "acanthus-services/network"]
+bluetooth = ["dep:acanthus-services", "acanthus-services/bluetooth"]
+pipewire = ["dep:acanthus-services", "acanthus-services/pipewire"]
+power-profiles = ["dep:acanthus-services", "acanthus-services/power-profiles"]
+
 [dev-dependencies]
-calloop.workspace = true
 image.workspace = true
 tempfile.workspace = true

@@ -6,6 +6,7 @@ mod grammar;
 mod host;
 mod lsp;
 mod plugin;
+mod services;
 
 use acanthus_app::Actions;
 use acanthus_app::testing::{Headless, Script};
@@ -59,7 +60,13 @@ pub(crate) struct Declared(pub(crate) Vec<String>);
 
 impl Scope for Declared {
     fn roots(&self) -> Vec<String> {
-        self.0.clone()
+        let mut out = services::builtin_global_names();
+        for name in &self.0 {
+            if !out.contains(name) {
+                out.push(name.clone());
+            }
+        }
+        out
     }
 
     fn get(&self, _: &[String]) -> Option<Value> {
