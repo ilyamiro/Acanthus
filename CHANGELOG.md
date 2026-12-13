@@ -4,7 +4,11 @@ All notable changes to the Acanthus engine crates. The policy is in `acanthus do
 
 ## Unreleased
 
+## 1.0.0 (2026-12-13)
+
 ### Added
+
+- `acanthus-widgets` & `acanthus-markup`: positional `DragHandler` markup bindings (`draggable`, `drag_axis`, `on_drag`) on scene primitives (`Item`, `Rect`, `Text`, `Column`, `Row`) and verified `text-input-v3` IME preedit/commit support on `TextArea`.
 
 - `acanthus-render`: optional Linux DMA-buf zero-copy texture import (`DmabufDesc`, `DmabufError`, `Gpu::supports_dmabuf`, `Gpu::import_dmabuf`, `GpuContext::{set_external_texture, clear_external_texture, import_dmabuf}`, E4.14) and `Send` `ThreadedRenderer` + `GpuContext::{prepare_assets, threaded_renderer}` backing threaded GPU submission.
 - `acanthus-scene` & `acanthus-wayland`: RTL and mixed-bidi multi-line `TextEdit` caret positioning and visual selection spans (`E4.16`), `Scene::move_child`, `TrackId::new`, and `RenderThread` (`State::render_thread`, `E4.22`) moving wgpu submission, swapchain presentation, and render-only animation tracks onto a dedicated render thread that parks idle at 0 wakeups.
@@ -75,7 +79,7 @@ All notable changes to the Acanthus engine crates. The policy is in `acanthus do
 - `acanthus_wayland::{SystemClipboard, Selection}` and `App::clipboard`: the desktop clipboard through `ext-data-control-v1` or `zwlr_data_control_v1`; `acanthus_scene::{ClipboardBackend, Clipboard::set_backend, Scene::set_clipboard_backend}` route text widgets through it.
 - `acanthus_wayland::{LockConfig, LockPhase}`, `App::lock` and `AppHandle::unlock`: `ext-session-lock-v1` with a lock surface per output and a signal of the lock phase.
 - `acanthus_wayland::{WindowConfig, WindowState, WindowCommand, Decorations, ResizeEdge}` and `App::window`: xdg_toplevel windows with title, app id, size limits, close requests and interactive move and resize.
-- Engine crates `acanthus-core`, `acanthus-anim`, `acanthus-color`, `acanthus-image`, `acanthus-scene`, `acanthus-render`, `acanthus-wayland`, `acanthus-io`, `acanthus-runtime`, `acanthus-services`, `acanthus-widgets` and `acanthus-app`, version `0.1.0`, not released yet.
+- Engine crates `acanthus-core`, `acanthus-anim`, `acanthus-color`, `acanthus-image`, `acanthus-scene`, `acanthus-render`, `acanthus-wayland`, `acanthus-io`, `acanthus-runtime`, `acanthus-services`, `acanthus-widgets`, `acanthus-app`, `acanthus-markup`, `acanthus-cli`, `acanthus-dylib`, and `acanthus` facade released at `1.0.0`.
 - `Node::animate(Prop, Motion)`: QML `Behavior on <property>` for position, size, opacity, scale, rotation, colour, radius and border.
 - `Tokens` (motion, spacing, radii) on `Theme`, `SettingKeys::reduced_motion` and reduced motion in `acanthus-anim` (`set_reduced_motion`, `reduced_motion`, `FAST`/`BASE`/`SLOW`).
 - `cargo xtask api [--check]` and the per-crate public API lists in `docs/api/`, checked by `scripts/check.sh`.

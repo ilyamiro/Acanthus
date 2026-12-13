@@ -1,6 +1,6 @@
 name = "example-plugin"
-version = "0.1.0"
-acanthus = "0.1.0"
+version = "1.0.0"
+acanthus = "1.0.0"
 description = "Example native Acanthus plugin that draws a badge widget and updates host signals"
 requires = []
 
