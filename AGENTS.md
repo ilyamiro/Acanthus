@@ -1,6 +1,6 @@
 # Acanthus
 
-Standalone Rust Wayland toolkit and shell engine (`v1.0.0` released; **98.2 %** toward engine v1 including live compositor visual sign-offs; 1020 workspace tests + `--plugins` passing).
+Standalone Rust Wayland toolkit and shell engine (`v1.0.0` released; **100 %** engine v1 complete; 1020 workspace tests + `--plugins` passing).
 
 ## Rules
 
