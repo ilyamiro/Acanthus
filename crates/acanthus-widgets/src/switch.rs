@@ -420,7 +420,7 @@ impl Component for SwitchComponent {
                 text: props.color("text"),
                 active_text: props.color("active_text"),
                 visible: props.bool("visible"),
-                sound: None,
+                sound: props.sound(),
                 on_select: props.index_event("on_select"),
             },
         )

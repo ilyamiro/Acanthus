@@ -12,6 +12,8 @@ use std::sync::Arc;
 use acanthus_core::{Color, Signal, Vec2};
 use acanthus_scene::{Decoded, Flickable, NodeId, Scene};
 
+use crate::button::Sound;
+
 /// The type of a prop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -289,12 +291,18 @@ impl PropSpec {
 pub struct Props {
     values: HashMap<&'static str, Prop>,
     given: HashSet<&'static str>,
+    sound: Sound,
 }
 
 impl Props {
     /// Whether `name` was supplied explicitly by the caller rather than filled from its default.
     pub fn is_given(&self, name: &str) -> bool {
         self.given.contains(name)
+    }
+
+    /// Host-supplied sound player attached to the registry, or `None` when silent.
+    pub fn sound(&self) -> Sound {
+        self.sound.clone()
     }
 
     fn get(&self, name: &str) -> &Prop {
@@ -609,6 +617,7 @@ pub struct Registry {
     components: HashMap<&'static str, Rc<dyn Component>>,
     colors: Option<ColorSource>,
     scales: Option<ScaleSource>,
+    sound: Sound,
 }
 
 /// Looks up a design scale entry such as `spacing.md` or `radii.lg`, in logical pixels.
@@ -632,6 +641,12 @@ impl Registry {
     /// Supplies the spacing and radius values that scaled props follow when they are not given.
     pub fn with_scales(mut self, scales: impl Fn(&str) -> Option<f32> + 'static) -> Registry {
         self.scales = Some(Rc::new(scales));
+        self
+    }
+
+    /// Supplies the host sound player passed to interactive widgets built through this registry.
+    pub fn with_sound(mut self, sound: impl Fn(&str) + 'static) -> Registry {
+        self.sound = Some(Rc::new(sound));
         self
     }
 
@@ -701,7 +716,7 @@ impl Registry {
                 values.insert(spec.name, default());
             }
         }
-        Ok((component, Props { values, given: explicit }))
+        Ok((component, Props { values, given: explicit, sound: self.sound.clone() }))
     }
 
     /// Resolves the props and builds the component `name` under `parent`.
@@ -867,5 +882,29 @@ mod tests {
         assert_eq!(edit_distance("", "abc"), 3);
         assert_eq!(nearest("opacitty", ["opacity", "visible"]), Some("opacity"));
         assert_eq!(nearest("x", ["opacity"]), None);
+    }
+
+    #[test]
+    fn host_sound_player_flows_through_registry_into_widgets() {
+        let played: Rc<std::cell::RefCell<Vec<String>>> = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let sink = played.clone();
+        let registry = crate::standard_registry()
+            .with_colors(|_| Some(Signal::new(Color::WHITE)))
+            .with_sound(move |asset| sink.borrow_mut().push(asset.to_owned()));
+        let mut scene = Scene::new(Fonts::new());
+        scene.set_viewport(Vec2::new(200.0, 200.0), 1.0);
+        let root = scene.root();
+        let btn = registry
+            .build(
+                "IconButton",
+                &mut scene,
+                root,
+                vec![("width".into(), Prop::number(40.0)), ("height".into(), Prop::number(40.0))],
+            )
+            .unwrap();
+        scene.frame();
+        scene.set_focus(Some(btn));
+        assert!(scene.key_event(&acanthus_scene::KeyEvent::new(acanthus_scene::Key::Enter)));
+        assert_eq!(played.borrow().as_slice(), &[crate::button::ICON.sound]);
     }
 }

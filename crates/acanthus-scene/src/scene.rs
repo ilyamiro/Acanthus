@@ -199,6 +199,16 @@ impl Scene {
         id
     }
 
+    /// Moves an existing child `child` of `parent` to position `index` (clamped to the child count).
+    pub fn move_child(&mut self, parent: NodeId, child: NodeId, index: usize) {
+        let Some(p) = self.nodes.get_mut(parent) else { return };
+        let Some(old) = p.children.iter().position(|&c| c == child) else { return };
+        p.children.remove(old);
+        let at = index.min(p.children.len());
+        p.children.insert(at, child);
+        self.invalidate();
+    }
+
     /// Removes a node and its subtree; unknown ids are ignored.
     pub fn remove(&mut self, id: NodeId) {
         if id == self.root {

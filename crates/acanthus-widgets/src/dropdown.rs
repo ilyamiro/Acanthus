@@ -805,7 +805,7 @@ impl Component for DropdownComponent {
                 border: props.color("border"),
                 text: props.color("text"),
                 active_text: props.color("active_text"),
-                sound: None,
+                sound: props.sound(),
                 on_select: props.index_event("on_select"),
             },
         )

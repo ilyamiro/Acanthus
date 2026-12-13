@@ -295,7 +295,7 @@ impl Component for IconButtonComponent {
                 bg_opacity: props.number("bg_opacity"),
                 text: props.color("text"),
                 text_hover: props.color("text_hover"),
-                sound: None,
+                sound: props.sound(),
                 on_click: props.event("on_click"),
             },
         )

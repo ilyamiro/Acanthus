@@ -165,6 +165,7 @@ acanthus_widgets::component::Props::number: fn number (& self , name : & str) ->
 acanthus_widgets::component::Props::number_event: fn number_event (& self , name : & str) -> Rc < dyn Fn (f32) >
 acanthus_widgets::component::Props::number_list: fn number_list (& self , name : & str) -> Signal < Vec < f32 > >
 acanthus_widgets::component::Props::point: fn point (& self , name : & str) -> Signal < Vec2 >
+acanthus_widgets::component::Props::sound: fn sound (& self) -> Sound
 acanthus_widgets::component::Props::text: fn text (& self , name : & str) -> Signal < String >
 acanthus_widgets::component::Props::text_list: fn text_list (& self , name : & str) -> Signal < Vec < String > >
 acanthus_widgets::component::Props::text_slots: fn text_slots (& self , name : & str) -> Vec < Signal < String > >
@@ -177,6 +178,7 @@ acanthus_widgets::component::Registry::register: fn register (& mut self , compo
 acanthus_widgets::component::Registry::resolve: fn resolve (& self , name : & str , given : Vec < (String , Prop) >) -> Result < (Rc < dyn Component > , Props) , BuildError >
 acanthus_widgets::component::Registry::with_colors: fn with_colors (mut self , colors : impl Fn (& str) -> Option < Signal < Color > > + 'static) -> Registry
 acanthus_widgets::component::Registry::with_scales: fn with_scales (mut self , scales : impl Fn (& str) -> Option < f32 > + 'static) -> Registry
+acanthus_widgets::component::Registry::with_sound: fn with_sound (mut self , sound : impl Fn (& str) + 'static) -> Registry
 acanthus_widgets::component::ScaleSource: type ScaleSource = Rc < dyn Fn (& str) -> Option < f32 > >
 acanthus_widgets::component::nearest: fn nearest < 'a > (word : & str , candidates : impl IntoIterator < Item = & 'a str >) -> Option < & 'a str >
 acanthus_widgets::dialog::DialogComponent: struct

@@ -1,4 +1,4 @@
-use crate::expr::parse_at;
+use crate::expr::parse_at_all;
 use crate::{Diagnostic, Expr, Span, Token, TokenKind, lex};
 use acanthus_widgets::component::Registry;
 
@@ -192,9 +192,14 @@ impl Parser<'_> {
     }
 
     fn value(&mut self) -> Result<Expr, Diagnostic> {
-        let e = parse_at(self.tokens, &mut self.pos)?;
+        let start = self.pos;
+        let before = self.errors.len();
+        let e = parse_at_all(self.tokens, &mut self.pos, &mut self.errors);
         let t = self.peek();
         if t.newline || matches!(&t.kind, TokenKind::Punct(";" | "}") | TokenKind::Eof) {
+            Ok(e)
+        } else if self.errors.len() > before {
+            self.skip_member(start);
             Ok(e)
         } else {
             Err(Diagnostic::new(t.span, "expected a new line or `;` after the value"))

@@ -652,6 +652,7 @@ acanthus_scene::Scene::len: fn len (& self) -> usize
 acanthus_scene::Scene::link_at: fn link_at (& self , id : NodeId , point : Vec2) -> Option < String >
 acanthus_scene::Scene::list_view: fn list_view < T , K > (& mut self , parent : NodeId , viewport : Node , config : ListViewConfig , model : & ListSignal < T > , key : impl Fn (& T) -> K + 'static , delegate : impl FnMut (& mut Scene , NodeId , Item < T >) -> NodeId + 'static ,) -> ListView where T : Clone + PartialEq + 'static , K : Eq + Hash + Clone + 'static ,
 acanthus_scene::Scene::loader: fn loader (& mut self , container : NodeId , active : impl IntoSignal < bool > , build : impl FnMut (& mut Scene , NodeId) -> NodeId + 'static ,) -> Loader
+acanthus_scene::Scene::move_child: fn move_child (& mut self , parent : NodeId , child : NodeId , index : usize)
 acanthus_scene::Scene::needs_frame: fn needs_frame (& self) -> bool
 acanthus_scene::Scene::new: fn new (fonts : Fonts) -> Self
 acanthus_scene::Scene::opaque_rects: fn opaque_rects (& self) -> Vec < Rect >

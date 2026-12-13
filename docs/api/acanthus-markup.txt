@@ -26,6 +26,7 @@ acanthus_markup::Expr: struct [Clone, Debug, PartialEq]
 acanthus_markup::Expr::check: fn check (& self , scope : & dyn Scope , functions : & Functions) -> Vec < Diagnostic >
 acanthus_markup::Expr::eval: fn eval (& self , scope : & dyn Scope , functions : & Functions) -> Result < Value , Diagnostic >
 acanthus_markup::Expr::parse: fn parse (src : & str) -> Result < Expr , Diagnostic >
+acanthus_markup::Expr::parse_all: fn parse_all (src : & str) -> Result < Expr , Vec < Diagnostic > >
 acanthus_markup::ExprKind: enum [Clone, Debug, PartialEq]
 acanthus_markup::ExprKind::Binary: variant (Op , Box < Expr > , Box < Expr >)
 acanthus_markup::ExprKind::Call: variant (String , Span , Vec < Expr >)
@@ -43,6 +44,7 @@ acanthus_markup::Functions::register: fn register (& mut self , name : & str , a
 acanthus_markup::Functions::standard: fn standard () -> Functions
 acanthus_markup::Hot: struct
 acanthus_markup::Hot::built: fn built (& self) -> Option < & Built >
+acanthus_markup::Hot::last_reload_was_subtree: fn last_reload_was_subtree (& self) -> bool
 acanthus_markup::Hot::new: fn new (path : PathBuf , registry : Rc < Registry > , functions : Rc < Functions > , globals : Rc < dyn Scope >) -> Hot
 acanthus_markup::Hot::poll: fn poll (& mut self , scene : & mut Scene , parent : NodeId) -> Option < Result < () , Vec < Diagnostic > > >
 acanthus_markup::Hot::reload: fn reload (& mut self , scene : & mut Scene , parent : NodeId) -> Result < () , Vec < Diagnostic > >

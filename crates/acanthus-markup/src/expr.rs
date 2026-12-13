@@ -243,13 +243,21 @@ fn fold(args: &[Value], f: fn(f64, f64) -> f64) -> Result<Value, String> {
 impl Expr {
     /// Parses `src` as one expression; trailing tokens are an error.
     pub fn parse(src: &str) -> Result<Expr, Diagnostic> {
-        let tokens = lex(src)?;
+        Expr::parse_all(src).map_err(|mut errors| errors.remove(0))
+    }
+
+    /// Parses `src` as one expression, recovering inside lists, calls, parentheses, paths and ternaries to report all syntax errors in source order.
+    pub fn parse_all(src: &str) -> Result<Expr, Vec<Diagnostic>> {
+        let tokens = lex(src).map_err(|d| vec![d])?;
         let mut pos = 0;
-        let e = parse_at(&tokens, &mut pos)?;
+        let mut errors = Vec::new();
+        let e = parse_at_all(&tokens, &mut pos, &mut errors);
         match &tokens[pos] {
-            Token { kind: TokenKind::Eof, .. } => Ok(e),
-            t => Err(Diagnostic::new(t.span, "unexpected token after the expression")),
+            Token { kind: TokenKind::Eof, .. } => {}
+            t if errors.is_empty() => errors.push(Diagnostic::new(t.span, "unexpected token after the expression")),
+            _ => {}
         }
+        if errors.is_empty() { Ok(e) } else { Err(errors) }
     }
 
     /// Resolves every path root and function name and checks call arities, collecting all errors.
@@ -399,10 +407,26 @@ pub(crate) struct Cursor<'a> {
     tokens: &'a [Token],
     pos: &'a mut usize,
     depth: usize,
+    errors: &'a mut Vec<Diagnostic>,
 }
 
+#[cfg(test)]
 pub(crate) fn parse_at(tokens: &[Token], pos: &mut usize) -> Result<Expr, Diagnostic> {
-    Cursor { tokens, pos, depth: 0 }.ternary()
+    let mut errors = Vec::new();
+    let e = parse_at_all(tokens, pos, &mut errors);
+    if let Some(d) = errors.into_iter().next() { Err(d) } else { Ok(e) }
+}
+
+pub(crate) fn parse_at_all(tokens: &[Token], pos: &mut usize, errors: &mut Vec<Diagnostic>) -> Expr {
+    let start = tokens[*pos].span;
+    let mut cursor = Cursor { tokens, pos, depth: 0, errors };
+    match cursor.ternary() {
+        Ok(e) => e,
+        Err(d) => {
+            cursor.errors.push(d);
+            Expr { span: start, kind: ExprKind::Lit(Value::Null) }
+        }
+    }
 }
 
 const LEVELS: [&[(&str, Op)]; 6] = [
@@ -437,14 +461,65 @@ impl Cursor<'_> {
         if self.eat(p) { Ok(span) } else { Err(Diagnostic::new(span, format!("expected `{p}`"))) }
     }
 
+    fn recover(&mut self, stop: &[&str]) {
+        let mut nest = 0usize;
+        loop {
+            let t = self.peek();
+            match &t.kind {
+                TokenKind::Eof => break,
+                _ if nest == 0 && self.depth == 0 && t.newline => break,
+                TokenKind::Punct(p)
+                    if nest == 0 && (stop.contains(p) || (self.depth == 0 && matches!(*p, ";" | "}"))) =>
+                {
+                    break;
+                }
+                TokenKind::Punct("(" | "[" | "{") => nest += 1,
+                TokenKind::Punct(")" | "]" | "}") => {
+                    if nest == 0 {
+                        break;
+                    }
+                    nest -= 1;
+                }
+                _ => {}
+            }
+            *self.pos += 1;
+        }
+    }
+
     fn ternary(&mut self) -> Result<Expr, Diagnostic> {
         let cond = self.binary(0)?;
         if !self.eat("?") {
             return Ok(cond);
         }
-        let a = self.ternary()?;
-        self.expect(":")?;
-        let b = self.ternary()?;
+        let a_span = self.peek().span;
+        let a = match self.ternary() {
+            Ok(e) => e,
+            Err(d) => {
+                self.errors.push(d);
+                self.recover(&[":"]);
+                Expr { span: a_span, kind: ExprKind::Lit(Value::Null) }
+            }
+        };
+        if !self.eat(":") {
+            let span = self.peek().span;
+            self.errors.push(Diagnostic::new(span, "expected `:`"));
+            return Ok(Expr {
+                span: cond.span.to(a.span),
+                kind: ExprKind::Ternary(
+                    Box::new(cond),
+                    Box::new(a),
+                    Box::new(Expr { span, kind: ExprKind::Lit(Value::Null) }),
+                ),
+            });
+        }
+        let b_span = self.peek().span;
+        let b = match self.ternary() {
+            Ok(e) => e,
+            Err(d) => {
+                self.errors.push(d);
+                Expr { span: b_span, kind: ExprKind::Lit(Value::Null) }
+            }
+        };
         let span = cond.span.to(b.span);
         Ok(Expr { span, kind: ExprKind::Ternary(Box::new(cond), Box::new(a), Box::new(b)) })
     }
@@ -481,9 +556,24 @@ impl Cursor<'_> {
         while self.punct("[") {
             *self.pos += 1;
             self.depth += 1;
-            let i = self.ternary()?;
+            let i_span = self.peek().span;
+            let i = match self.ternary() {
+                Ok(expr) => expr,
+                Err(d) => {
+                    self.errors.push(d);
+                    self.recover(&["]"]);
+                    Expr { span: i_span, kind: ExprKind::Lit(Value::Null) }
+                }
+            };
             self.depth -= 1;
-            let close = self.expect("]")?;
+            let close = match self.expect("]") {
+                Ok(span) => span,
+                Err(d) => {
+                    let span = d.span;
+                    self.errors.push(d);
+                    span
+                }
+            };
             e = Expr { span: e.span.to(close), kind: ExprKind::Index(Box::new(e), Box::new(i)) };
         }
         Ok(e)
@@ -492,14 +582,37 @@ impl Cursor<'_> {
     fn list(&mut self, close: &str) -> Result<(Vec<Expr>, Span), Diagnostic> {
         self.depth += 1;
         let mut items = Vec::new();
-        while !self.punct(close) {
-            items.push(self.ternary()?);
+        while !self.punct(close) && self.peek().kind != TokenKind::Eof {
+            let item_span = self.peek().span;
+            match self.ternary() {
+                Ok(item) => items.push(item),
+                Err(d) => {
+                    self.errors.push(d);
+                    self.recover(&[",", close]);
+                    items.push(Expr { span: item_span, kind: ExprKind::Lit(Value::Null) });
+                }
+            }
             if !self.eat(",") {
+                if !self.punct(close) && self.peek().kind != TokenKind::Eof {
+                    let span = self.peek().span;
+                    self.errors.push(Diagnostic::new(span, format!("expected `,` or `{close}`")));
+                    self.recover(&[",", close]);
+                    if self.eat(",") {
+                        continue;
+                    }
+                }
                 break;
             }
         }
         self.depth -= 1;
-        let end = self.expect(close)?;
+        let end = match self.expect(close) {
+            Ok(span) => span,
+            Err(d) => {
+                let span = d.span;
+                self.errors.push(d);
+                span
+            }
+        };
         Ok((items, end))
     }
 
@@ -528,7 +641,8 @@ impl Cursor<'_> {
                         *self.pos += 1;
                         let t = self.peek().clone();
                         let TokenKind::Ident(seg) = t.kind else {
-                            return Err(Diagnostic::new(t.span, "expected a name after `.`"));
+                            self.errors.push(Diagnostic::new(t.span, "expected a name after `.`"));
+                            break;
                         };
                         *self.pos += 1;
                         end = t.span;
@@ -539,9 +653,24 @@ impl Cursor<'_> {
             },
             TokenKind::Punct("(") => {
                 self.depth += 1;
-                let inner = self.ternary()?;
+                let inner_span = self.peek().span;
+                let inner = match self.ternary() {
+                    Ok(e) => e,
+                    Err(d) => {
+                        self.errors.push(d);
+                        self.recover(&[")"]);
+                        Expr { span: inner_span, kind: ExprKind::Lit(Value::Null) }
+                    }
+                };
                 self.depth -= 1;
-                let close = self.expect(")")?;
+                let close = match self.expect(")") {
+                    Ok(s) => s,
+                    Err(d) => {
+                        let s = d.span;
+                        self.errors.push(d);
+                        s
+                    }
+                };
                 Ok(Expr { span: span.to(close), kind: inner.kind })
             }
             TokenKind::Punct("[") => {
@@ -672,5 +801,22 @@ mod tests {
         assert_eq!(bad.len(), 1);
         assert!(bad[0].message.contains("no translation `nope`"));
         assert!(Expr::parse("t(\"ok\")").unwrap().check(&Env, &f).is_empty());
+    }
+
+    #[test]
+    fn parse_all_recovers_multiple_errors_inside_expressions() {
+        let errs = Expr::parse_all("min(1 +, 2 *)").unwrap_err();
+        assert_eq!(errs.len(), 2, "expected 2 errors in call args, got {errs:?}");
+        assert!(errs[0].span.start < errs[1].span.start);
+
+        let errs = Expr::parse_all("[a., b.]").unwrap_err();
+        assert_eq!(errs.len(), 2, "expected 2 errors in list paths, got {errs:?}");
+        assert!(errs.iter().all(|e| e.message.contains("after `.`")));
+
+        let errs = Expr::parse_all("(1 + ) + (2 * )").unwrap_err();
+        assert_eq!(errs.len(), 2, "expected 2 errors across parenthesised groups, got {errs:?}");
+
+        let errs = Expr::parse_all("true ? (1 + ) : (2 * )").unwrap_err();
+        assert_eq!(errs.len(), 2, "expected 2 errors across ternary branches, got {errs:?}");
     }
 }

@@ -16,7 +16,7 @@ pub struct Built {
     locals: Rc<Locals>,
     initial: HashMap<(String, String), Value>,
     behaviors: Vec<(String, NodeProp)>,
-    _effects: Vec<Effect>,
+    _effects: Vec<(Option<NodeId>, Effect)>,
 }
 
 impl Built {
@@ -84,6 +84,27 @@ impl Built {
             let Some(spec) = widget.props().iter().find(|s| s.name == prop) else { continue };
             set_prop(props, spec.name, spec.kind, live);
         }
+    }
+
+    pub(crate) fn adopt_subtree(&mut self, old_ids: &[String], old_nodes: &HashSet<NodeId>, mut sub: Built) {
+        self.carry_state_to(&sub);
+        self._effects.retain(|(node, _)| node.is_none_or(|n| !old_nodes.contains(&n)));
+        {
+            let mut locals = self.locals.ids.borrow_mut();
+            for id in old_ids {
+                self.ids.remove(id);
+                locals.remove(id);
+            }
+            for (id, entry) in sub.locals.ids.borrow_mut().drain() {
+                locals.insert(id, entry);
+            }
+        }
+        self.initial.retain(|(id, _), _| !old_ids.iter().any(|o| o == id));
+        self.behaviors.retain(|(id, _)| !old_ids.iter().any(|o| o == id));
+        self.ids.extend(sub.ids);
+        self.initial.extend(sub.initial);
+        self.behaviors.extend(sub.behaviors);
+        self._effects.append(&mut sub._effects);
     }
 }
 
@@ -439,7 +460,7 @@ struct Walk<'a> {
     locals: Rc<Locals>,
     functions: Rc<Functions>,
     declared: Vec<(Expr, Signal<Value>)>,
-    bindings: Vec<(Expr, Prop)>,
+    bindings: Vec<(Option<NodeId>, Expr, Prop)>,
     repeaters: Vec<(Expr, ListSignal<usize>)>,
     ids: HashMap<String, NodeId>,
     behaviors: Vec<(String, NodeProp)>,
@@ -468,6 +489,7 @@ impl Walk<'_> {
         let widget = self.registry.get(&c.name).expect("names are validated before the walk");
         let mut given = Vec::new();
         let mut id = None;
+        let bindings_start = self.bindings.len();
         for m in &c.members {
             if let Member::Property(n, _, e) = m {
                 let signal = Signal::new(Value::Null);
@@ -490,7 +512,7 @@ impl Walk<'_> {
                     if let Ok(v) = value {
                         let _ = assign(&target, v);
                     }
-                    self.bindings.push((e.clone(), target.clone()));
+                    self.bindings.push((None, e.clone(), target.clone()));
                     given.push((n.clone(), target));
                 }
                 Member::Handler(n, _, e) => {
@@ -506,6 +528,9 @@ impl Walk<'_> {
             self.locals.ids.borrow_mut().insert(id.clone(), (widget.clone(), props.clone()));
         }
         let node = widget.build(self.scene, parent, &props);
+        for b in &mut self.bindings[bindings_start..] {
+            b.0 = Some(node);
+        }
         if let Some(id) = &id {
             self.ids.insert(id.clone(), node);
         }
@@ -672,37 +697,46 @@ pub(crate) fn build_seeded(
     let mut effects = Vec::new();
     for (expr, signal) in walk.declared {
         let (locals, functions) = (locals.clone(), functions.clone());
-        effects.push(Effect::new(move || match expr.eval(&*locals, &functions) {
-            Ok(v) => signal.set(v),
-            Err(d) => tracing::warn!("property: {}", d.message),
-        }));
+        effects.push((
+            None,
+            Effect::new(move || match expr.eval(&*locals, &functions) {
+                Ok(v) => signal.set(v),
+                Err(d) => tracing::warn!("property: {}", d.message),
+            }),
+        ));
     }
-    for (expr, target) in walk.bindings {
+    for (node, expr, target) in walk.bindings {
         let (locals, functions) = (locals.clone(), functions.clone());
-        effects.push(Effect::new(move || match expr.eval(&*locals, &functions) {
-            Ok(v) => {
-                if let Err(m) = assign(&target, v) {
-                    tracing::warn!("{}", Diagnostic::new(Span::default(), m));
+        effects.push((
+            node,
+            Effect::new(move || match expr.eval(&*locals, &functions) {
+                Ok(v) => {
+                    if let Err(m) = assign(&target, v) {
+                        tracing::warn!("{}", Diagnostic::new(Span::default(), m));
+                    }
                 }
-            }
-            Err(d) => tracing::warn!("binding: {}", d.message),
-        }));
+                Err(d) => tracing::warn!("binding: {}", d.message),
+            }),
+        ));
     }
     for (expr, model) in walk.repeaters {
         let (locals, functions) = (locals.clone(), functions.clone());
-        effects.push(Effect::new(move || match expr.eval(&*locals, &functions) {
-            Ok(v) => {
-                if let Some(n) = eval_count(&v) {
-                    let want: Vec<usize> = (0..n).collect();
-                    if model.get_untracked() != want {
-                        model.replace(want);
+        effects.push((
+            None,
+            Effect::new(move || match expr.eval(&*locals, &functions) {
+                Ok(v) => {
+                    if let Some(n) = eval_count(&v) {
+                        let want: Vec<usize> = (0..n).collect();
+                        if model.get_untracked() != want {
+                            model.replace(want);
+                        }
+                    } else {
+                        tracing::warn!("repeater count must be a whole number from 0 to 1000 or a list");
                     }
-                } else {
-                    tracing::warn!("repeater count must be a whole number from 0 to 1000 or a list");
                 }
-            }
-            Err(d) => tracing::warn!("repeater: {}", d.message),
-        }));
+                Err(d) => tracing::warn!("repeater: {}", d.message),
+            }),
+        ));
     }
     let initial = snapshot_props(&locals);
     Ok(Built { root, ids: walk.ids, locals, initial, behaviors: walk.behaviors, _effects: effects })

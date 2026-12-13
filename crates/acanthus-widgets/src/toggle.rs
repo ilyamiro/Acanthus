@@ -200,7 +200,7 @@ impl Component for ToggleComponent {
                 handle_on: props.color("handle_on"),
                 handle_off: props.color("handle_off"),
                 enabled: props.bool("enabled"),
-                sound: None,
+                sound: props.sound(),
                 on_toggle: props.bool_event("on_toggle"),
             },
         )
