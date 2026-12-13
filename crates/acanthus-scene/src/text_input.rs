@@ -8,7 +8,7 @@ use crate::dynamic::Host;
 use crate::keyboard::{Clipboard, CursorShape, Key, KeyEvent, PointerEvent, PointerPhase};
 use crate::node::{Node, NodeId};
 use crate::scene::Scene;
-use crate::text::{Fonts, ShapedText, TextParams, WrapMode};
+use crate::text::{Fonts, HAlign, ShapedText, TextParams, WrapMode};
 
 const PASSWORD_CHARACTER: char = '\u{25CF}';
 const DOUBLE_CLICK_SECONDS: f32 = 0.4;
@@ -852,7 +852,9 @@ impl Host for TextInputHost {
         }
         drop(system);
         let shaped = self.shaped.as_ref().expect("shaped above");
-        let map = shaped.caret_map(&display);
+        let h_align = if shaped.rtl { HAlign::Right } else { HAlign::Left };
+        let container_w = if multiline && width > 0.0 { width } else { shaped.size.x };
+        let map = shaped.caret_map(&display, h_align, container_w);
         let line_height = map.lines.first().map_or(shaped.size.y, |l| l.height);
         let positions: Vec<f32> = map.points.iter().map(|p| p.x).collect();
         let content_height = map.lines.last().map_or(0.0, |l| l.top + l.height);
@@ -863,7 +865,7 @@ impl Host for TextInputHost {
         let blink = inner.blink.get();
         let caret_x = positions.get(cursor).copied().unwrap_or(0.0);
         let caret_y = map.points.get(cursor).map_or(0.0, |p| p.y);
-        let total = positions.last().copied().unwrap_or(0.0);
+        let total = shaped.size.x;
 
         let mut scroll = inner.scroll.get_untracked();
         let mut scroll_y = inner.scroll_y.get_untracked();
@@ -910,19 +912,22 @@ impl Host for TextInputHost {
         };
         set(scene, self.text, -scroll, top - scroll_y, multiline.then_some(width), None);
         set(scene, self.placeholder, 0.0, top, None, None);
-        set(scene, self.caret, caret_x - scroll, top + caret_y - scroll_y, Some(CARET_WIDTH), Some(line_height));
+        let draw_caret_x = if multiline && width > 0.0 {
+            (caret_x - scroll).min((width - CARET_WIDTH).max(0.0))
+        } else {
+            caret_x - scroll
+        };
+        set(scene, self.caret, draw_caret_x, top + caret_y - scroll_y, Some(CARET_WIDTH), Some(line_height));
 
-        let mut rects: Vec<(f32, f32, f32, f32)> = Vec::new();
-        if start != end {
-            for line in &map.lines {
-                if start > line.last || end <= line.first {
-                    continue;
-                }
-                let left = map.points[start.max(line.first)].x;
-                let right = if end > line.last { line.right } else { map.points[end].x };
-                rects.push((left - scroll, top + line.top - scroll_y, (right - left).max(0.0), line.height));
-            }
-        }
+        let rects: Vec<(f32, f32, f32, f32)> = if start != end {
+            shaped
+                .selection_rects(&display, start, end, h_align, container_w)
+                .into_iter()
+                .map(|(x, y, w, h)| (x - scroll, top + y - scroll_y, w, h))
+                .collect()
+        } else {
+            Vec::new()
+        };
         while self.selections.len() < rects.len() {
             let id = scene.add(
                 self.field,
@@ -1548,5 +1553,50 @@ mod tests {
 
         assert!(s.ime_event(ImeEvent::DeleteSurrounding { before_bytes: 3, after_bytes: 0 }));
         assert_eq!(input.text().get_untracked(), "日");
+    }
+
+    #[test]
+    fn rtl_multiline_carets_advance_right_to_left_and_select_visually() {
+        let (mut s, input, nodes) = area_scene(200.0);
+        input.set_text("שלום\nעולם");
+        s.frame();
+        s.frame();
+        let points: Vec<Vec2> = input.inner.points.borrow().clone();
+        assert_eq!(points.len(), 10);
+        assert!(points[0].x > 195.0, "RTL start should align right: {}", points[0].x);
+        assert!(points[0].x > points[1].x && points[1].x > points[2].x && points[2].x > points[4].x);
+        assert!(points[5].y > points[0].y);
+        assert!(points[5].x > points[9].x);
+
+        let target = points[2];
+        s.pointer_motion_at(Vec2::new(target.x, target.y + 4.0), 0.0);
+        s.pointer_button_at(MouseButton::Left, true, 0.0);
+        s.pointer_button_at(MouseButton::Left, false, 0.05);
+        assert_eq!(input.cursor().get_untracked(), 2);
+
+        input.select(1, 7);
+        s.frame();
+        let sel = s.get(nodes.selection).unwrap();
+        assert!(sel.visible.get_untracked());
+        assert!(sel.width.as_ref().unwrap().get_untracked() > 5.0);
+        assert!(s.get(nodes.field).unwrap().children().len() >= 5);
+    }
+
+    #[test]
+    fn mixed_bidi_carets_and_selection_follow_visual_runs() {
+        let (mut s, input, nodes) = area_scene(240.0);
+        input.set_text("ab אבג cd");
+        s.frame();
+        s.frame();
+        let points: Vec<Vec2> = input.inner.points.borrow().clone();
+        assert!(points[0].x < points[1].x && points[1].x < points[2].x);
+        assert!(points[3].x > points[4].x && points[4].x > points[5].x);
+        assert!(points[7].x < points[8].x && points[8].x < points[9].x);
+
+        input.select(3, 6);
+        s.frame();
+        let sel = s.get(nodes.selection).unwrap();
+        assert!(sel.visible.get_untracked());
+        assert!(sel.width.as_ref().unwrap().get_untracked() > 5.0);
     }
 }

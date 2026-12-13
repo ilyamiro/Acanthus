@@ -783,3 +783,111 @@ fn a_lost_device_is_reported_and_a_new_one_draws_again() {
     assert_eq!(pixel(&after, 5, 5), pixel(&before, 5, 5));
     assert_eq!(pixel(&after, 35, 5), [255, 255, 255, 255]);
 }
+
+#[test]
+fn dmabuf_import_validates_descriptor_and_handles_invalid_fd() {
+    let Some(gpu) = gpu() else { return };
+    let bad = acanthus_render::DmabufDesc {
+        width: 0,
+        height: 4,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        drm_modifier: 0,
+        stride: 16,
+        offset: 0,
+    };
+    let fd: std::os::unix::io::OwnedFd = tempfile::tempfile().unwrap().into();
+    let err = unsafe { gpu.import_dmabuf(fd, &bad) }.unwrap_err();
+    assert!(matches!(err, acanthus_render::DmabufError::InvalidDimensions));
+
+    let valid = acanthus_render::DmabufDesc {
+        width: 4,
+        height: 4,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        drm_modifier: 0,
+        stride: 16,
+        offset: 0,
+    };
+    let fd: std::os::unix::io::OwnedFd = tempfile::tempfile().unwrap().into();
+    let err = unsafe { gpu.import_dmabuf(fd, &valid) }.unwrap_err();
+    if gpu.supports_dmabuf() {
+        assert!(matches!(err, acanthus_render::DmabufError::Import(_)));
+    } else {
+        assert!(matches!(err, acanthus_render::DmabufError::Unsupported));
+    }
+}
+
+#[test]
+fn external_gpu_texture_renders_into_video_node_without_cpu_upload() {
+    struct SingleFrame;
+    impl acanthus_scene::VideoDecoder for SingleFrame {
+        fn next_frame(&mut self) -> Option<acanthus_scene::VideoFrame> {
+            Some(acanthus_scene::VideoFrame {
+                image: std::sync::Arc::new(acanthus_scene::Decoded {
+                    width: 2,
+                    height: 2,
+                    rgba: [255, 0, 0, 255].repeat(4),
+                    animation: None,
+                }),
+                pts_ms: 0,
+                duration_ms: 33,
+            })
+        }
+        fn reset(&mut self) -> bool {
+            true
+        }
+    }
+
+    let Some(gpu) = gpu() else { return };
+    let fonts = Fonts::new();
+    let mut scene = Scene::new(fonts.clone());
+    scene.set_viewport(Vec2::new(W as f32, H as f32), 1.0);
+    let mut player = acanthus_scene::VideoPlayer::new(Box::new(SingleFrame));
+    assert!(player.step(0));
+    let root = scene.root();
+    let node = scene.video(root, &player, acanthus_scene::FillMode::Stretch);
+    scene.get_mut(node).unwrap().width = Some(acanthus_core::Signal::new(40.0));
+    scene.get_mut(node).unwrap().height = Some(acanthus_core::Signal::new(40.0));
+    let image_id = {
+        let frame = scene.frame();
+        frame
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                acanthus_scene::Primitive::Image(img) => Some(img.id),
+                _ => None,
+            })
+            .expect("video image primitive")
+    };
+
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let ctx = gpu.context(format, scene.images());
+    let ext_size = wgpu::Extent3d { width: 2, height: 2, depth_or_array_layers: 1 };
+    let ext = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("external video frame"),
+        size: ext_size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    gpu.queue.write_texture(
+        wgpu::TexelCopyTextureInfo {
+            texture: &ext,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        &[0u8, 255, 0, 255].repeat(4),
+        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(8), rows_per_image: Some(2) },
+        ext_size,
+    );
+    ctx.set_external_texture(&gpu.device, image_id, 0, &ext);
+    let with_ext = render(&gpu, &mut scene, fonts.clone());
+    assert_eq!(pixel(&with_ext, 10, 10), [0, 255, 0, 255]);
+
+    ctx.clear_external_texture(image_id, 0);
+    let fallback = render(&gpu, &mut scene, fonts);
+    assert_eq!(pixel(&fallback, 10, 10), [255, 0, 0, 255]);
+}

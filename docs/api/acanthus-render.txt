@@ -1,16 +1,32 @@
+acanthus_render::DmabufDesc.drm_modifier: u64
+acanthus_render::DmabufDesc.format: wgpu :: TextureFormat
+acanthus_render::DmabufDesc.height: u32
+acanthus_render::DmabufDesc.offset: u64
+acanthus_render::DmabufDesc.stride: u64
+acanthus_render::DmabufDesc.width: u32
+acanthus_render::DmabufDesc: struct [Clone, Copy, Debug, Eq, PartialEq]
+acanthus_render::DmabufError: enum [Debug, thiserror :: Error]
+acanthus_render::DmabufError::Import: variant (String)
+acanthus_render::DmabufError::InvalidDimensions: variant 
+acanthus_render::DmabufError::Unsupported: variant 
 acanthus_render::Gpu.adapter: wgpu :: Adapter
 acanthus_render::Gpu.device: wgpu :: Device
 acanthus_render::Gpu.instance: wgpu :: Instance
 acanthus_render::Gpu.queue: wgpu :: Queue
 acanthus_render::Gpu: struct
 acanthus_render::Gpu::context: fn context (& self , format : wgpu :: TextureFormat , images : & ImageStore) -> GpuContext
+acanthus_render::Gpu::import_dmabuf: unsafe fn import_dmabuf (& self , fd : OwnedFd , desc : & DmabufDesc) -> Result < wgpu :: Texture , DmabufError >
 acanthus_render::Gpu::instance: fn instance () -> wgpu :: Instance
 acanthus_render::Gpu::is_lost: fn is_lost (& self) -> bool
 acanthus_render::Gpu::new: async fn new (instance : wgpu :: Instance , surface : Option < & wgpu :: Surface < '_ > >) -> Result < Self , GpuError >
+acanthus_render::Gpu::supports_dmabuf: fn supports_dmabuf (& self) -> bool
 acanthus_render::Gpu::surface_config: fn surface_config (& self , surface : & wgpu :: Surface < '_ > , width : u32 , height : u32) -> wgpu :: SurfaceConfiguration
 acanthus_render::GpuContext: struct [Clone]
+acanthus_render::GpuContext::clear_external_texture: fn clear_external_texture (& self , id : ImageId , frame : u32)
+acanthus_render::GpuContext::import_dmabuf: unsafe fn import_dmabuf (& self , gpu : & Gpu , id : ImageId , frame : u32 , fd : OwnedFd , desc : & DmabufDesc ,) -> Result < () , DmabufError >
 acanthus_render::GpuContext::matches: fn matches (& self , format : wgpu :: TextureFormat , images : & ImageStore) -> bool
 acanthus_render::GpuContext::new: fn new (device : & wgpu :: Device , format : wgpu :: TextureFormat , images : ImageStore) -> Self
+acanthus_render::GpuContext::set_external_texture: fn set_external_texture (& self , device : & wgpu :: Device , id : ImageId , frame : u32 , texture : & wgpu :: Texture)
 acanthus_render::GpuError: enum [Debug, thiserror :: Error]
 acanthus_render::GpuError::Adapter: variant (# [from] wgpu :: RequestAdapterError)
 acanthus_render::GpuError::Device: variant (# [from] wgpu :: RequestDeviceError)

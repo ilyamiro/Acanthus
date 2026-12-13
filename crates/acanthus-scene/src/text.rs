@@ -224,7 +224,6 @@ pub(crate) struct CaretMap {
 pub(crate) struct CaretLine {
     pub top: f32,
     pub height: f32,
-    pub right: f32,
     pub first: usize,
     pub last: usize,
 }
@@ -292,7 +291,7 @@ impl ShapedText {
         glyph.metadata.checked_sub(1).and_then(|i| self.links.get(i)).map(String::as_str)
     }
 
-    pub fn caret_map(&self, text: &str) -> CaretMap {
+    pub fn caret_map(&self, text: &str, h_align: HAlign, container_width: f32) -> CaretMap {
         let runs: Vec<_> = self.buffer.layout_runs().collect();
         let mut points = Vec::with_capacity(text.len() + 1);
         let mut lines: Vec<CaretLine> = Vec::new();
@@ -310,30 +309,15 @@ impl ShapedText {
                 }
             }
             let Some(run) = runs.get(*run_i) else {
-                points.push(Vec2::new(0.0, 0.0));
+                points.push(Vec2::new(h_align.offset(container_width), 0.0));
                 return;
             };
-            let mut x = run.glyphs.last().map_or(0.0, |g| g.x + g.w);
-            for g in run.glyphs {
-                if rel <= g.start {
-                    x = g.x;
-                    break;
-                }
-                if rel < g.end {
-                    x = g.x + g.w * (rel - g.start) as f32 / (g.end - g.start).max(1) as f32;
-                    break;
-                }
-            }
+            let dx = h_align.offset((container_width - run.line_w).max(0.0));
+            let x = dx + glyph_caret_x(run, rel);
             points.push(Vec2::new(x, run.line_top));
             match lines.last_mut() {
                 Some(l) if l.top == run.line_top => l.last = index,
-                _ => lines.push(CaretLine {
-                    top: run.line_top,
-                    height: run.line_height,
-                    right: run.glyphs.iter().map(|g| g.x + g.w).fold(0.0, f32::max),
-                    first: index,
-                    last: index,
-                }),
+                _ => lines.push(CaretLine { top: run.line_top, height: run.line_height, first: index, last: index }),
             }
         };
         let (mut line_i, mut line_start, mut run_i, mut index) = (0usize, 0usize, 0usize, 0usize);
@@ -347,6 +331,73 @@ impl ShapedText {
         }
         place(text.len(), index, line_i, line_start, &mut run_i);
         CaretMap { points, lines }
+    }
+
+    pub fn selection_rects(
+        &self,
+        text: &str,
+        start_char: usize,
+        end_char: usize,
+        h_align: HAlign,
+        container_width: f32,
+    ) -> Vec<(f32, f32, f32, f32)> {
+        if start_char >= end_char {
+            return Vec::new();
+        }
+        let start_byte = text.char_indices().nth(start_char).map_or(text.len(), |(i, _)| i);
+        let end_byte = text.char_indices().nth(end_char).map_or(text.len(), |(i, _)| i);
+        let mut line_starts = vec![0usize];
+        for (i, c) in text.char_indices() {
+            if c == '\n' {
+                line_starts.push(i + 1);
+            }
+        }
+        let mut rects = Vec::new();
+        for run in self.buffer.layout_runs() {
+            let Some(&line_start) = line_starts.get(run.line_i) else { continue };
+            let line_end = line_starts.get(run.line_i + 1).map_or(text.len(), |n| n.saturating_sub(1));
+            let sel_a = start_byte.max(line_start);
+            let sel_b = end_byte.min(line_end);
+            if sel_a >= sel_b {
+                continue;
+            }
+            let rel_a = sel_a - line_start;
+            let rel_b = sel_b - line_start;
+            let dx = h_align.offset((container_width - run.line_w).max(0.0));
+            let mut spans: Vec<(f32, f32)> = Vec::new();
+            for g in run.glyphs {
+                let ov_a = rel_a.max(g.start);
+                let ov_b = rel_b.min(g.end);
+                if ov_a >= ov_b {
+                    continue;
+                }
+                let len = (g.end - g.start).max(1) as f32;
+                let (x0, x1) = if g.level.is_rtl() {
+                    (g.x + g.w * (g.end - ov_b) as f32 / len, g.x + g.w * (g.end - ov_a) as f32 / len)
+                } else {
+                    (g.x + g.w * (ov_a - g.start) as f32 / len, g.x + g.w * (ov_b - g.start) as f32 / len)
+                };
+                spans.push((dx + x0, dx + x1));
+            }
+            if spans.is_empty() {
+                continue;
+            }
+            spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut merged: Vec<(f32, f32)> = Vec::new();
+            for (x0, x1) in spans {
+                if let Some(last) = merged.last_mut()
+                    && x0 <= last.1 + 0.5
+                {
+                    last.1 = last.1.max(x1);
+                } else {
+                    merged.push((x0, x1));
+                }
+            }
+            for (x0, x1) in merged {
+                rects.push((x0, run.line_top, (x1 - x0).max(0.0), run.line_height));
+            }
+        }
+        rects
     }
 
     fn reshape(&mut self, fonts: &mut FontSystem) {
@@ -451,6 +502,26 @@ impl ShapedText {
 
 fn right_to_left(text: &str) -> bool {
     unicode_bidi::get_base_direction_full(text) == unicode_bidi::Direction::Rtl
+}
+
+fn glyph_caret_x(run: &cosmic_text::LayoutRun, rel: usize) -> f32 {
+    for g in run.glyphs {
+        if rel >= g.start && rel < g.end {
+            let len = (g.end - g.start).max(1) as f32;
+            return if g.level.is_rtl() {
+                g.x + g.w * (g.end - rel) as f32 / len
+            } else {
+                g.x + g.w * (rel - g.start) as f32 / len
+            };
+        }
+    }
+    if let Some(prev) = run.glyphs.iter().filter(|g| g.end <= rel).max_by_key(|g| g.end) {
+        return if prev.level.is_rtl() { prev.x } else { prev.x + prev.w };
+    }
+    if let Some(next) = run.glyphs.iter().filter(|g| g.start >= rel).min_by_key(|g| g.start) {
+        return if next.level.is_rtl() { next.x + next.w } else { next.x };
+    }
+    0.0
 }
 
 fn metrics(size: f32, line_height: Option<f32>) -> Metrics {

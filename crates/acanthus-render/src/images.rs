@@ -8,6 +8,7 @@ pub struct GpuImages {
     clamped: wgpu::Sampler,
     repeated: wgpu::Sampler,
     entries: HashMap<(ImageId, u32), (wgpu::BindGroup, bool)>,
+    external: HashMap<(ImageId, u32), wgpu::BindGroup>,
 }
 
 impl GpuImages {
@@ -57,6 +58,7 @@ impl GpuImages {
             clamped: sampler(wgpu::AddressMode::ClampToEdge),
             repeated: sampler(wgpu::AddressMode::Repeat),
             entries: HashMap::new(),
+            external: HashMap::new(),
         }
     }
 
@@ -80,13 +82,24 @@ impl GpuImages {
         })
     }
 
+    pub fn insert_external(&mut self, device: &wgpu::Device, id: ImageId, frame: u32, texture: &wgpu::Texture) {
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let group = self.bind_view(device, &view);
+        self.external.insert((id, frame), group);
+    }
+
+    pub fn remove_external(&mut self, id: ImageId, frame: u32) {
+        self.external.remove(&(id, frame));
+    }
+
     pub fn collect_garbage(&mut self) {
         let store = &self.store;
         self.entries.retain(|(id, _), _| store.get(*id).is_some());
+        self.external.retain(|(id, _), _| store.get(*id).is_some());
     }
 
     pub fn bind_group_cached(&self, id: ImageId, frame: u32) -> Option<&wgpu::BindGroup> {
-        self.entries.get(&(id, frame)).map(|(group, _)| group)
+        self.external.get(&(id, frame)).or_else(|| self.entries.get(&(id, frame)).map(|(group, _)| group))
     }
 
     pub fn bind_group(
@@ -97,6 +110,9 @@ impl GpuImages {
         frame: u32,
         mipmap: bool,
     ) -> Option<&wgpu::BindGroup> {
+        if self.external.contains_key(&(id, frame)) {
+            return self.external.get(&(id, frame));
+        }
         if self.entries.get(&(id, frame)).is_none_or(|(_, mipped)| mipmap && !mipped) {
             let decoded = self.store.get(id)?;
             let size = wgpu::Extent3d { width: decoded.width, height: decoded.height, depth_or_array_layers: 1 };

@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
+use std::os::unix::io::OwnedFd;
 use std::rc::Rc;
 
 use acanthus_core::{Affine2, Color, Rect};
@@ -13,6 +14,7 @@ use acanthus_scene::{
 use bytemuck::{Pod, Zeroable};
 
 use crate::atlas::{GlyphAtlas, Lookup};
+use crate::gpu::{DmabufDesc, DmabufError, Gpu};
 use crate::images::GpuImages;
 
 #[repr(C)]
@@ -360,6 +362,34 @@ impl GpuContext {
     pub fn matches(&self, format: wgpu::TextureFormat, images: &ImageStore) -> bool {
         let shared = self.0.borrow();
         shared.format == format && shared.images.store().ptr_eq(images)
+    }
+
+    /// Binds a GPU texture directly to `(id, frame)`, bypassing CPU pixel uploads when drawing that image or video frame.
+    pub fn set_external_texture(&self, device: &wgpu::Device, id: ImageId, frame: u32, texture: &wgpu::Texture) {
+        self.0.borrow_mut().images.insert_external(device, id, frame, texture);
+    }
+
+    /// Removes any external GPU texture override bound to `(id, frame)`.
+    pub fn clear_external_texture(&self, id: ImageId, frame: u32) {
+        self.0.borrow_mut().images.remove_external(id, frame);
+    }
+
+    /// Imports a Linux DMA-buf through `gpu` and binds the resulting texture to `(id, frame)` for zero-copy rendering.
+    ///
+    /// # Safety
+    ///
+    /// `fd` must satisfy the preconditions of [`Gpu::import_dmabuf`].
+    pub unsafe fn import_dmabuf(
+        &self,
+        gpu: &Gpu,
+        id: ImageId,
+        frame: u32,
+        fd: OwnedFd,
+        desc: &DmabufDesc,
+    ) -> Result<(), DmabufError> {
+        let texture = unsafe { gpu.import_dmabuf(fd, desc)? };
+        self.set_external_texture(&gpu.device, id, frame, &texture);
+        Ok(())
     }
 }
 
