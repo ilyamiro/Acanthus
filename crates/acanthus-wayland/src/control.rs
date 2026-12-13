@@ -60,7 +60,8 @@ macro_rules! data_control {
 
         impl Control {
             pub fn bind(globals: &GlobalList, qh: &QueueHandle<State>) -> Option<Self> {
-                let manager = globals.bind(qh, 1..=2, ManagerData).or_else(|_| globals.bind(qh, 1..=1, ManagerData)).ok()?;
+                let max_version = Manager::interface().version.min(2);
+                let manager = globals.bind(qh, 1..=max_version, ManagerData).ok()?;
                 Some(Control { manager, device: None, source: None, primary_source: None })
             }
 
