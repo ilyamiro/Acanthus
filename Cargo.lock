@@ -63,6 +63,7 @@ dependencies = [
  "acanthus-markup",
  "acanthus-runtime",
  "acanthus-scene",
+ "acanthus-services",
  "acanthus-wayland",
  "acanthus-widgets",
  "calloop",
