@@ -248,10 +248,29 @@ pub struct MemoryUsage {
     pub pss_mb: f64,
     pub rss_mb: f64,
     pub threads: u64,
+    pub vram_mb: Option<f64>,
 }
 
 fn parse_kb(text: &str, prefix: &str) -> u64 {
     text.lines().find_map(|l| l.strip_prefix(prefix)?.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0)
+}
+
+fn read_vram_mb() -> Option<f64> {
+    let entries = fs::read_dir("/sys/class/drm").ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !name.starts_with("card") || name.contains('-') {
+            continue;
+        }
+        let path = entry.path().join("device/mem_info_vram_used");
+        if let Ok(raw) = fs::read_to_string(path)
+            && let Ok(bytes) = raw.trim().parse::<u64>()
+        {
+            return Some(bytes as f64 / (1024.0 * 1024.0));
+        }
+    }
+    None
 }
 
 pub fn read_process_memory() -> MemoryUsage {
@@ -261,6 +280,66 @@ pub fn read_process_memory() -> MemoryUsage {
         pss_mb: parse_kb(&smaps, "Pss:") as f64 / 1024.0,
         rss_mb: parse_kb(&status, "VmRSS:") as f64 / 1024.0,
         threads: parse_kb(&status, "Threads:").max(1),
+        vram_mb: read_vram_mb(),
+    }
+}
+
+pub struct DriftMetrics {
+    pub iterations: u32,
+    pub start_pss_mb: f64,
+    pub end_pss_mb: f64,
+    pub start_rss_mb: f64,
+    pub end_rss_mb: f64,
+    pub elapsed_ms: f64,
+    pub gpu_vram_delta_mb: Option<f64>,
+}
+
+pub fn measure_day_of_use_drift(fonts: Fonts, iterations: u32) -> DriftMetrics {
+    let mut scene = Scene::new(fonts);
+    scene.set_viewport(Vec2::new(1280.0, 720.0), 1.0);
+    let shell = build_composite_shell(&mut scene);
+    scene.frame();
+    let warmup = read_process_memory();
+    let t0 = Instant::now();
+    for i in 0..iterations {
+        let sec = i % 60;
+        let min = (i / 60) % 60;
+        let hr = (i / 3600) % 24;
+        shell.clock_text.set(format!("{hr:02}:{min:02}:{sec:02}"));
+        if i % 25 == 0 {
+            let active = ((i / 25) as usize) % shell.popup_open.len();
+            for (idx, open) in shell.popup_open.iter().enumerate() {
+                open.set(idx == active);
+            }
+        }
+        if i % 10 == 0 {
+            let phase = (i as f32) * 0.1;
+            shell.spectrum.set((0..24).map(|b| 0.25 + 0.6 * ((phase + b as f32 * 0.3).sin().abs())).collect());
+        }
+        acanthus_anim::tick(0.016);
+        scene.frame();
+    }
+    let elapsed_ms = t0.elapsed().as_secs_f64() * 1000.0;
+    let end = read_process_memory();
+    let vram_before = read_vram_mb();
+    let gpu_vram_delta_mb = match acanthus_app::testing::Headless::new(960, 540, 1.0) {
+        Ok(headless) => {
+            let _ = headless.run(&mut scene, &acanthus_app::testing::Script::new(), 16);
+            match (vram_before, read_vram_mb()) {
+                (Some(a), Some(b)) => Some((b - a).max(0.0)),
+                _ => None,
+            }
+        }
+        Err(_) => None,
+    };
+    DriftMetrics {
+        iterations,
+        start_pss_mb: warmup.pss_mb,
+        end_pss_mb: end.pss_mb,
+        start_rss_mb: warmup.rss_mb,
+        end_rss_mb: end.rss_mb,
+        elapsed_ms,
+        gpu_vram_delta_mb,
     }
 }
 
@@ -309,8 +388,9 @@ pub fn measure_composite(fonts: Fonts) -> CompositeMetrics {
 }
 
 fn main() {
+    let drift_iters = std::env::args().skip_while(|a| a != "--drift").nth(1).and_then(|s| s.parse::<u32>().ok());
     let fonts = Fonts::new();
-    let m = measure_composite(fonts);
+    let m = measure_composite(fonts.clone());
     println!("# Acanthus composite performance acceptance (E8.11)");
     println!("- First frame (warm fonts): {:.2} ms (budget <= {:.0} ms)", m.first_frame_ms, FIRST_FRAME_BUDGET_MS);
     println!("- Clock-only bar frame p50: {:.2} us (budget <= {:.0} us)", m.clock_frame_p50_us, CLOCK_FRAME_BUDGET_US);
@@ -320,6 +400,23 @@ fn main() {
         "- Memory: PSS {:.2} MB (budget <= {:.0} MB), RSS {:.2} MB, threads {} (QML baseline 497 MB RSS, 49 threads)",
         m.memory.pss_mb, MAX_PSS_MB, m.memory.rss_mb, m.memory.threads
     );
+    if let Some(iters) = drift_iters {
+        let d = measure_day_of_use_drift(fonts, iters);
+        println!(
+            "- Day-of-use drift ({} frames in {:.1} ms): PSS {:.2} -> {:.2} MB ({:+.2} MB), RSS {:.2} -> {:.2} MB ({:+.2} MB)",
+            d.iterations,
+            d.elapsed_ms,
+            d.start_pss_mb,
+            d.end_pss_mb,
+            d.end_pss_mb - d.start_pss_mb,
+            d.start_rss_mb,
+            d.end_rss_mb,
+            d.end_rss_mb - d.start_rss_mb,
+        );
+        if let Some(vram) = d.gpu_vram_delta_mb {
+            println!("- Headless GPU VRAM delta (960x540 composite): {:.2} MB", vram);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -393,5 +490,12 @@ mod tests {
         let _shell = build_composite_shell(&mut scene);
         let run = headless.run(&mut scene, &Script::new(), 60);
         assert!(run.image.painted() > 15_000, "composite scene should paint full UI, got {}", run.image.painted());
+    }
+
+    #[test]
+    fn composite_long_run_has_bounded_memory_drift() {
+        let d = measure_day_of_use_drift(Fonts::new(), 1_000);
+        let pss_drift = (d.end_pss_mb - d.start_pss_mb).max(0.0);
+        assert!(pss_drift < 5.0, "expected < 5 MB PSS drift over {} frames, got {:.2} MB", d.iterations, pss_drift);
     }
 }

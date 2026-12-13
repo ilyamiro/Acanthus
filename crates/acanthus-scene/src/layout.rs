@@ -450,9 +450,12 @@ struct GridMetrics {
 impl LayoutCx<'_> {
     pub fn run(&mut self, root: NodeId, viewport: Rect) {
         self.geometry.clear();
-        self.boundaries.clear();
         self.measure(root);
         self.place(root, viewport);
+        let (nodes, geometry) = (self.nodes, &self.geometry);
+        self.boundaries.retain(|id, _| {
+            geometry.contains_key(id) && nodes.get(id).is_some_and(|n| n.width.is_some() && n.height.is_some())
+        });
     }
 
     pub fn relayout(&mut self, id: NodeId) {
@@ -462,12 +465,15 @@ impl LayoutCx<'_> {
         let mut stack = self.nodes[id].children.clone();
         while let Some(child) = stack.pop() {
             self.geometry.remove(child);
-            self.boundaries.remove(child);
             stack.extend_from_slice(&self.nodes[child].children);
         }
         tracker.track(|| {
             self.measure(id);
             self.place(id, rect);
+        });
+        let (nodes, geometry) = (self.nodes, &self.geometry);
+        self.boundaries.retain(|bid, _| {
+            geometry.contains_key(bid) && nodes.get(bid).is_some_and(|n| n.width.is_some() && n.height.is_some())
         });
     }
 
@@ -741,8 +747,14 @@ impl LayoutCx<'_> {
             self.place(id, rect);
             return;
         }
-        let tracker = Rc::new(Tracker::new());
-        self.boundaries.insert(id, tracker.clone());
+        let tracker = match self.boundaries.get(id) {
+            Some(existing) => existing.clone(),
+            None => {
+                let fresh = Rc::new(Tracker::new());
+                self.boundaries.insert(id, fresh.clone());
+                fresh
+            }
+        };
         tracker.track(|| {
             self.measure(id);
             self.place(id, rect);

@@ -397,6 +397,12 @@ impl<T: 'static> Signal<T> {
         if let Some(id) = RT.with(|rt| rt.observer.get()) {
             let mut subs = inner.subscribers.borrow_mut();
             if !subs.contains(&id) {
+                if subs.len() >= 8 {
+                    RT.with(|rt| {
+                        let effects = rt.effects.borrow();
+                        subs.retain(|sub| effects.contains_key(*sub));
+                    });
+                }
                 subs.push(id);
             }
             let height = inner.height.get() + 1;
@@ -847,5 +853,18 @@ mod tests {
         c.set(99);
         assert_eq!(c.get_untracked(), 42);
         assert!(!tracker.is_dirty());
+    }
+
+    #[test]
+    fn dropped_trackers_are_compacted_from_signal_subscribers() {
+        let s = Signal::new(1);
+        for _ in 0..64 {
+            let t = Tracker::new();
+            let _ = t.track(|| s.get());
+        }
+        let live = Tracker::new();
+        let _ = live.track(|| s.get());
+        let SignalKind::Reactive(inner) = &s.0 else { panic!("expected reactive signal") };
+        assert!(inner.subscribers.borrow().len() <= 8, "stale subscribers were not compacted");
     }
 }

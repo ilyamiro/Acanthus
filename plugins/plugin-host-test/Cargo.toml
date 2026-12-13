@@ -8,3 +8,4 @@ license.workspace = true
 [dependencies]
 acanthus = { path = "../../crates/acanthus", features = ["dynamic"] }
 libloading = "0.8.9"
+pollster = "1.0.1"

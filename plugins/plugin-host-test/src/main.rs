@@ -6,8 +6,10 @@ use std::rc::Rc;
 use acanthus::app::{
     BuildId, PluginContainment, PluginLoader, PluginRegistrar, install_crash_handler,
 };
-use acanthus::core::{PluginId, Signal, enter_plugin};
-use acanthus::scene::{Fonts, NodeId, Scene};
+use acanthus::core::{Color, PluginId, Signal, Vec2, enter_plugin};
+use acanthus::image::{FillMode, MemorySlot};
+use acanthus::render::{Gpu, Renderer, wgpu};
+use acanthus::scene::{Fonts, Node, NodeId, Primitive, Scene};
 use libloading::{Library, Symbol};
 
 fn dylib_dir() -> PathBuf {
@@ -80,6 +82,73 @@ fn main() {
         .run_guarded(example_pid, || build_badge(&mut scene, root, "Plugin OK"))
         .expect("badge built");
     assert!(scene.get(badge_id).is_some());
+
+    let create_tex: Symbol<'_, extern "Rust" fn(&wgpu::Device, &wgpu::Queue, [u8; 4]) -> wgpu::Texture> =
+        unsafe { example_lib.get(b"example_create_texture") }.expect("symbol example_create_texture");
+    if let Ok(gpu) = pollster::block_on(Gpu::new(Gpu::instance(), None)) {
+        let plugin_rgba = [0u8, 200, 120, 255];
+        let plugin_tex = containment
+            .run_guarded(example_pid, || create_tex(&gpu.device, &gpu.queue, plugin_rgba))
+            .expect("plugin texture created");
+        let fonts = Fonts::new();
+        let mut tex_scene = Scene::new(fonts.clone());
+        tex_scene.set_viewport(Vec2::new(16.0, 16.0), 1.0);
+        let slot = MemorySlot::new();
+        let url = slot.set(2, 2, [255, 0, 0, 255].repeat(4));
+        let tex_root = tex_scene.root();
+        tex_scene.add(tex_root, Node::image(url).size(16.0, 16.0).fill_mode(FillMode::Stretch));
+        let image_id = tex_scene
+            .frame()
+            .primitives
+            .iter()
+            .find_map(|p| match p {
+                Primitive::Image(img) => Some(img.id),
+                _ => None,
+            })
+            .expect("image primitive");
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let ctx = gpu.context(format, tex_scene.images());
+        ctx.set_external_texture(&gpu.device, image_id, 0, &plugin_tex);
+        let target = gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("plugin readback target"),
+            size: wgpu::Extent3d { width: 16, height: 16, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut renderer = Renderer::with_context(&gpu.device, ctx, fonts);
+        renderer.render(&gpu.device, &gpu.queue, &view, (16, 16), tex_scene.frame().primitives, Color::TRANSPARENT);
+        let readback = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("plugin readback"),
+            size: 256 * 16,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_texture_to_buffer(
+            target.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(256), rows_per_image: Some(16) },
+            },
+            wgpu::Extent3d { width: 16, height: 16, depth_or_array_layers: 1 },
+        );
+        gpu.queue.submit(Some(encoder.finish()));
+        let slice = readback.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |r| {
+            let _ = tx.send(r);
+        });
+        let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
+        rx.recv().unwrap().unwrap();
+        let data = slice.get_mapped_range().unwrap();
+        let px = [data[8 * 256 + 8 * 4], data[8 * 256 + 8 * 4 + 1], data[8 * 256 + 8 * 4 + 2], data[8 * 256 + 8 * 4 + 3]];
+        assert_eq!(px, plugin_rgba, "plugin wgpu::Texture pixel mismatch across dylib boundary");
+    }
     std::mem::forget(example_lib);
 
     let mut panic_reg = PluginRegistrar::new("panic-plugin", []);
@@ -138,5 +207,5 @@ fn main() {
     assert!(has_signal_report, "fatal signal handler must write SIGABRT report");
     let _ = std::fs::remove_dir_all(&tmp_dir);
 
-    println!("ok    plugins (shared dylib load, signal/scene bridge, caught unwind quarantine, abort verified)");
+    println!("ok    plugins (shared dylib load, signal/scene/wgpu::Texture bridge, caught unwind quarantine, abort verified)");
 }
