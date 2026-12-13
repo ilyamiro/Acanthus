@@ -33,7 +33,7 @@ This guide maps Quickshell and Qt Quick (QML) concepts onto Acanthus Rust APIs a
 | `Repeater { model: N; delegate: ... }` | `Scene::repeater` + `ListSignal` | `Repeater { count: expr  Child { ... } }` (static or reactive) |
 | `ListView` / `GridView` / `ScrollView` / `Flickable` | `Scene::list_view`, `ListViewConfig::grid`, `Scene::scroll_view`, `Flickable` | Rust view builder or widget container |
 | `MouseArea` / `HoverHandler` | `MouseArea::new()`, `Node::on_pointer`, `Node::cursor` | `on_click: ...` on primitives and controls |
-| `DragHandler` / `Drag` / `DropArea` | `DragSource`, `DropArea`, `AppHandle::start_drag` | Rust drag/drop wiring |
+| `DragHandler` / `Drag` / `DropArea` | `DragHandler`, `DragSource`, `DropArea`, `AppHandle::start_drag` | `draggable`, `drag_axis`, `on_drag` on primitives; Rust DnD wiring |
 | `Canvas` / `Shape` | `Node::canvas(move \|p: &mut Painting\| ...)` + `Path` | `Chart`, `Sparkline`, `WaveSeek`, `FluidWave`, `Spinner` |
 | `ShaderEffect` | `Node::shader(ShaderEffect::..., params)` + `register_app_effects` | Rust shader nodes |
 | `Video` / `MediaPlayer` | `VideoPlayer` + `FfmpegDecoder` + `Scene::video_owned` | `Video { source; playing; looping; muted; fill_mode }` |
@@ -83,15 +83,15 @@ This guide maps Quickshell and Qt Quick (QML) concepts onto Acanthus Rust APIs a
 
 ## Data-directory and environment compatibility rules
 
-When porting an existing Quickshell application such as Serpantinum onto Acanthus, **user data stays in place** while environment variable names drop all `QS_*` prefixes:
+When porting an existing Quickshell application onto Acanthus, **user data stays in place** while environment variable names drop all `QS_*` prefixes:
 
-1. **Application identity (`AppId`).** Pass `AppId { name: "serpantinum", env_prefix: "SERPANTINUM" }` into `acanthus_io::Dirs` and `acanthus_runtime::Paths`. Engine crates never hard-code application names.
+1. **Application identity (`AppId`).** Pass your application's `AppId { name: "my-shell", env_prefix: "MY_SHELL" }` into `acanthus_io::Dirs` and `acanthus_runtime::Paths`. Engine crates never hard-code application names.
 2. **Persistent directories stay identical.** Configuration, cache, state, and runtime files keep the same XDG paths and JSON formats so existing users upgrade untouched:
-   - `~/.config/serpantinum/settings.json` (read through `Config::section::<T>` and `Config::section_with` with `acanthus_runtime::lenient` parsers for legacy QML truthiness and stringified numbers)
-   - `~/.cache/serpantinum/` (cached images, wallpaper thumbnails, generated colour palettes `colors.json` and `matugen_colors.json`, replacing older `qs_colors.json` / `qs_matugen_colors.json` only after migration)
-   - `~/.local/state/serpantinum/` (focus time, launch stats, clipboard/notification history)
-   - `$XDG_RUNTIME_DIR/serpantinum/` (IPC sockets, instance markers)
-3. **Environment overrides drop `QS_*`.** Replace every legacy `QS_*` environment variable with `<ENV_PREFIX>_*` (for example `SERPANTINUM_ASSETS`, `SERPANTINUM_DIR`, `SERPANTINUM_CONFIG`). `scripts/check-layers.sh` enforces that engine sources never contain `QS_` or application names.
+   - `~/.config/<app>/settings.json` (read through `Config::section::<T>` and `Config::section_with` with `acanthus_runtime::lenient` parsers for legacy QML truthiness and stringified numbers)
+   - `~/.cache/<app>/` (cached images, wallpaper thumbnails, generated colour palettes `colors.json` and `matugen_colors.json`)
+   - `~/.local/state/<app>/` (application state, launch stats, clipboard/notification history)
+   - `$XDG_RUNTIME_DIR/<app>/` (IPC sockets, instance markers)
+3. **Environment overrides drop `QS_*`.** Replace every legacy `QS_*` environment variable with `<ENV_PREFIX>_*` (for example `MY_SHELL_ASSETS`, `MY_SHELL_DIR`, `MY_SHELL_CONFIG`). `scripts/check-layers.sh` enforces that engine sources never contain `QS_` or application names.
 4. **System clipboard replaces `cliphist` + `wl-paste --watch`.** Use `App::clipboard` (`ext-data-control-v1` / `zwlr_data_control_v1`) wired to `Scene::set_clipboard_backend` instead of spawning external shell watchers.
 
 ## Mechanical port validation: two real QML files
