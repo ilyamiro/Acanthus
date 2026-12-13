@@ -1,6 +1,6 @@
 # Acanthus
 
-Standalone Rust Wayland toolkit and shell engine (progress: **96.5 %** toward engine v1; 1005 workspace tests + `--plugins` passing).
+Standalone Rust Wayland toolkit and shell engine (progress: **97.3 %** toward engine v1; 1017 workspace tests + `--plugins` passing).
 
 ## Rules
 
