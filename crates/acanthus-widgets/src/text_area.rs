@@ -193,7 +193,7 @@ impl Component for TextAreaComponent {
 mod tests {
     use super::*;
     use crate::component::Registry;
-    use acanthus_scene::{Key, KeyEvent};
+    use acanthus_scene::{ImeEvent, Key, KeyEvent, Preedit};
 
     fn given(text: &Signal<String>, focus: &Signal<bool>) -> Vec<(String, Prop)> {
         let mut given: Vec<(String, Prop)> = ["fill", "text_color", "muted", "accent"]
@@ -244,5 +244,26 @@ mod tests {
         assert!(scene.get(indicator).unwrap().visible.get_untracked());
         let at = scene.geometry(indicator).unwrap();
         assert!(at.y > 10.0 && at.y + at.h <= 60.0);
+    }
+
+    #[test]
+    fn ime_preedit_and_commit_update_text_area() {
+        let mut registry = Registry::new();
+        registry.register(TextAreaComponent);
+        let (text, focus) = (Signal::new("hi ".to_owned()), Signal::new(true));
+        let mut scene = Scene::new(acanthus_scene::Fonts::new());
+        let root = scene.root();
+        registry.build("TextArea", &mut scene, root, given(&text, &focus)).unwrap();
+        scene.frame();
+        scene.frame();
+        assert!(scene.ime_event(ImeEvent::Preedit(Some(Preedit {
+            text: "nihao".to_owned(),
+            cursor_begin: 0,
+            cursor_end: 5,
+        }))));
+        assert!(scene.ime_cursor_rect().is_some());
+        assert_eq!(text.get_untracked(), "hi ");
+        assert!(scene.ime_event(ImeEvent::Commit("你好".to_owned())));
+        assert_eq!(text.get_untracked(), "hi 你好");
     }
 }

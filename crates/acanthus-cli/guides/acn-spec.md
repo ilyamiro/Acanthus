@@ -30,7 +30,7 @@ member    = "id" ":" ident
 
 - `id: name` gives the component a name that expressions can use as a path root (`name.prop`).
 - `property name: expr` declares a reactive value that any expression in the file reads by its bare name; names are unique per file.
-- `on_event: expr` binds an event matching the component's event prop (`on_click`, `on_toggle`, `on_moved`, `on_select`, `on_change`, `on_close`); the expression is evaluated when the event fires and is normally a call (`on_click: action("popup")`). Handlers carrying an event payload (number, bool, text or index) read it as `value`.
+- `on_event: expr` binds an event matching the component's event prop (`on_click`, `on_drag`, `on_toggle`, `on_moved`, `on_select`, `on_change`, `on_close`); the expression is evaluated when the event fires and is normally a call (`on_click: action("popup")`). Handlers carrying an event payload (number, bool, text or index) read it as `value`.
 - `Behavior on prop { Tween { duration: 200; easing: "OutCubic" } }` and `Behavior on prop { Spring { spring: 3.0; damping: 0.25; mass: 1.0 } }` animate changes of `prop` (mapping to `Node::animate` on `x`, `y`, `width`, `height`, `opacity`, `scale`, `rotation`, `color`, `radius`, `border_width`, and `border_color`). Easing names match Qt (`Linear`, `InOutQuad`, `OutCubic`, `OutQuint`, `OutBack`, etc.) with did-you-mean diagnostics on typos.
 - `Repeater { count: expr  Child { ... } }` supports both static and dynamic repetition:
   - Constant integer counts (`0..=1000`, which may reference an outer `index`) expand at compile time; inside each copy `index` is the 0-based copy number, and an `id: item` becomes `item_N` from outside while remaining `item` inside the copy.

@@ -1,6 +1,8 @@
 //! Scene primitives exposed through the component contract: `Item`, `Rect`, `Text`, `Column` and `Row`.
 
-use acanthus_scene::{Anchors, CursorShape, Margins, MouseArea, MouseButton, Node, NodeId, Scene, WrapMode};
+use acanthus_scene::{
+    Anchors, CursorShape, DragAxis, DragHandler, Margins, MouseArea, MouseButton, Node, NodeId, Scene, WrapMode,
+};
 
 use crate::component::{Component, Prop, PropSpec, Props};
 
@@ -26,17 +28,21 @@ macro_rules! common_props {
             PropSpec::bool("h_center", || Prop::bool(false)),
             PropSpec::bool("v_center", || Prop::bool(false)),
             PropSpec::number("margin", || Prop::number(0.0)),
+            PropSpec::bool("draggable", || Prop::bool(false)),
+            PropSpec::text("drag_axis", || Prop::text("both")),
             PropSpec::event("on_click"),
+            PropSpec::event("on_drag"),
             $($extra),*
         ]
     };
 }
 
 fn apply_common(mut node: Node, props: &Props) -> Node {
-    if props.is_given("x") {
+    let draggable = props.bool("draggable").get_untracked();
+    if props.is_given("x") || draggable {
         node = node.x(props.number("x"));
     }
-    if props.is_given("y") {
+    if props.is_given("y") || draggable {
         node = node.y(props.number("y"));
     }
     if props.is_given("width") {
@@ -107,6 +113,19 @@ fn apply_common(mut node: Node, props: &Props) -> Node {
             }
         });
         node = node.mouse(area).cursor(CursorShape::Pointer);
+    }
+    if draggable {
+        let axis = match props.text("drag_axis").get_untracked().to_ascii_lowercase().as_str() {
+            "x" => DragAxis::X,
+            "y" => DragAxis::Y,
+            _ => DragAxis::Both,
+        };
+        let mut handler = DragHandler::new(props.number("x"), props.number("y")).axis(axis);
+        if props.is_given("on_drag") {
+            let on_drag = props.event("on_drag");
+            handler = handler.on_changed(move |_| on_drag());
+        }
+        node = node.drag_handler(handler);
     }
     node
 }
@@ -277,5 +296,44 @@ mod tests {
         scene.pointer_button_at(MouseButton::Left, true, 0.0);
         scene.pointer_button_at(MouseButton::Left, false, 0.0);
         assert_eq!(clicks.get(), 1);
+    }
+
+    #[test]
+    fn draggable_primitive_moves_along_configured_axis_and_fires_on_drag() {
+        let mut registry = Registry::new().with_colors(|_| Some(acanthus_core::Signal::new(Color::WHITE)));
+        registry.register(RectComponent);
+        let drags = Rc::new(Cell::new(0));
+        let sink = drags.clone();
+        let x = acanthus_core::Signal::new(10.0);
+        let y = acanthus_core::Signal::new(20.0);
+        let mut scene = Scene::new(Fonts::new());
+        let root = scene.root();
+        let box_node = registry
+            .build(
+                "Rect",
+                &mut scene,
+                root,
+                vec![
+                    ("x".into(), Prop::Number(x.clone())),
+                    ("y".into(), Prop::Number(y.clone())),
+                    ("width".into(), Prop::number(40.0)),
+                    ("height".into(), Prop::number(40.0)),
+                    ("draggable".into(), Prop::bool(true)),
+                    ("drag_axis".into(), Prop::text("x")),
+                    ("on_drag".into(), Prop::Event(Rc::new(move || sink.set(sink.get() + 1)))),
+                ],
+            )
+            .unwrap();
+        scene.set_viewport(Vec2::new(200.0, 200.0), 1.0);
+        scene.frame();
+        scene.pointer_motion_at(Vec2::new(20.0, 30.0), 0.0);
+        scene.pointer_button_at(MouseButton::Left, true, 0.0);
+        scene.pointer_motion_at(Vec2::new(55.0, 90.0), 0.016);
+        scene.pointer_button_at(MouseButton::Left, false, 0.032);
+        scene.frame();
+        assert_eq!(x.get_untracked(), 45.0);
+        assert_eq!(y.get_untracked(), 20.0);
+        assert_eq!(scene.geometry(box_node).unwrap().x, 45.0);
+        assert!(drags.get() >= 1);
     }
 }
